@@ -992,5 +992,5 @@ class metacommunity():
 
 
 #******************************* install extension module
-from extension.global_habitat_network import install_global_habitat_network_methods
+from .metacommunity_global_habitat_network import install_global_habitat_network_methods
 install_global_habitat_network_methods(metacommunity)
