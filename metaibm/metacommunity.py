@@ -11,9 +11,9 @@ import pandas as pd
 import seaborn as sns
 
 from .patch import patch
+from .metacommunity_global_habitat_network import metacommunity_global_habitat_network
 
-
-class metacommunity():
+class metacommunity(metacommunity_global_habitat_network):
     def __init__(self, metacommunity_name):
         self.set: dict[str, patch] = {}                     # {patch_name: patch}
         self.patch_num = 0
@@ -22,6 +22,8 @@ class metacommunity():
         self.patch_id_ls: list[str] = []                    # for patch_idx to patch_id: a list of patch_name in orders of idx 0, 1, ..., N-1 
         self.patch_id_2_index_dir: dict[str, int] = {}      # {patch_name: patch.index}
         self.pairwise_patch_distance_matrix = np.matrix([]) # Full-connected Network: Matrix row/column i is defined by patch.index == i, not by insertion order alone.
+
+        self._init_global_habitat_network_fields()          # metacommunity_global_habitat_network MIXIN class state: global_habitat_id_ls, global_habitat_id_2_index_dir, global_habitat_distance_matrix
 
     def get_data(self):
         output = {}
@@ -53,7 +55,7 @@ class metacommunity():
         self.patch_id_2_index_dir[patch_name] = patch_object.index       # add patch in order of their patch.index, 0, 1, 2, ...., N
         self.update_disp_current_matrix()                                # If a patch with a larger index is added too early, this can raise IndexError.
         
-        self.global_habitat_network_registry(patch_object)               # register attributes for global-habitat-network
+        self.global_habitat_network_registry(patch_object)               # MIXIN class metacommunity_global_habitat_network: register attributes
 
     def reshape_habitat_data_in_patch(self, df, hab_num_x_axis_in_patch, hab_num_y_axis_in_patch, hab_y_len, hab_x_len, mask_loc=None):
         ''' reshape habitat_data in the a coorderation order for plotting'''
@@ -989,8 +991,3 @@ class metacommunity():
         elif mode=='a': 
             df_species_distribution.to_csv(file_name, mode=mode, compression='gzip', header=False)
         return df_species_distribution
-
-
-#******************************* install extension module
-from .metacommunity_global_habitat_network import install_global_habitat_network_methods
-install_global_habitat_network_methods(metacommunity)
