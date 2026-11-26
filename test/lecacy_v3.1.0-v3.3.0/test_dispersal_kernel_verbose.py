@@ -24,7 +24,7 @@ import numpy as np
 # Make project root importable when this file is run from MetaIBM/test/
 # -----------------------------------------------------------------------------
 HERE = Path(__file__).resolve().parent
-PROJECT_ROOT = HERE.parent
+PROJECT_ROOT = HERE.parents[1]          # test/lecacy_v3.1.0-v3.3.0 -> test -> the project root
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 

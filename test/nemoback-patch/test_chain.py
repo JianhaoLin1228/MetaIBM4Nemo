@@ -99,6 +99,7 @@ def instrument():
 
 PUBLIC = [n for n, v in vars(patch).items() if inspect.isfunction(v) and not n.startswith('_')]
 ASEX_MIX = [n for n in PUBLIC if re.search(r'asex|mix', n)]
+DISP_TRAIT = ['patch_sample_emigrants']                          # disp-trait sampling (use_disp_trait=True): needs fdisp / mdisp, tested in test/nemoback-traits/disp-trait
 instrument()
 
 # ================================================================ drive every in-scope public patch method (several states, so every branch is hit)
@@ -163,7 +164,7 @@ for m in PUBLIC:
     root = 'patch.' + m
     matrix[m] = {'habitat': reached(root, 'habitat'), 'indfactory': reached(root, 'indfactory'), 'individual': reached(root, 'individual'),
                  'patch (internal)': [n for n in reached(root, 'patch') if n != m]}
-not_called = [m for m in PUBLIC if 'patch.' + m not in EDGES and m not in ASEX_MIX]
+not_called = [m for m in PUBLIC if 'patch.' + m not in EDGES and m not in ASEX_MIX and m not in DISP_TRAIT]
 assert not not_called, 'public in-scope patch methods never called: %s' % not_called
 
 E = lambda root: EDGES['patch.' + root]

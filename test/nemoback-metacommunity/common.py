@@ -65,12 +65,16 @@ def class_functions(src, cls_name='metacommunity'):
     return {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
 
 
+OLD_BIRTH_ARGS = [('(self, mutation_rate, pheno_var_ls, ', '(self, '), ('(mutation_rate, pheno_var_ls, ', '('), (', mutation_rate, pheno_var_ls', '')]   # 6c614f9 removed these ineffable birth parameters from every NemoBackend signature: the original bodies drop them too
+
+
 def original_metacommunity(names):
     ''' subclass of the CURRENT metacommunity whose `names` methods are the original bodies from git (compiled verbatim); they run on the current (NemoBackend) patch / habitat '''
     bad = set(names) & NEVER_COMPILE
     if bad: raise ValueError('original %s call removed patch APIs: never compile them' % sorted(bad))
     src = original_source(); lines = src.splitlines(); fn = class_functions(src)
     body = 'class original_metacommunity(metacommunity):\n' + '\n'.join('\n'.join(lines[fn[k].lineno - 1:fn[k].end_lineno]) for k in names) + '\n'
+    for old, new in OLD_BIRTH_ARGS: body = body.replace(old, new)
     ns = {'metacommunity': metacommunity, 'patch': patch, 'random': random, 'np': np}
     exec(compile(body, '<git %s:metaibm/metacommunity.py>' % ORIGINAL_COMMIT, 'exec'), ns)
     return ns['original_metacommunity']
@@ -82,23 +86,23 @@ def species(seed=1, **kw):
     return {'sp1': make_species('sp1', 0.2, seed=seed, **kw), 'sp2': make_species('sp2', 0.5, seed=seed + 1, **kw)}
 
 
-def make_islands(n_patches=3, n_habs=2, L=4, W=None, K=10, gidx0=100, means=None, name='islands', cls=metacommunity, prefix='p'):
+def make_islands(n_patches=3, n_habs=2, L=4, W=None, K=10, gidx0=100, means=None, name='islands', cls=metacommunity, prefix='p', var=(0.025, 0.025)):
     ''' metacommunity of n_patches patches (patch.index k, location (2k, 0)) x n_habs habitats; habitat h of patch k: hab_index h, location (2k, h),
-        global_index gidx0 + k*n_habs + h (distinct per habitat), mean means[k][h] (default alternates the two species), dormancy_pool_max_size K.
+        global_index gidx0 + k*n_habs + h (distinct per habitat), mean means[k][h] (default alternates the two species), dormancy_pool_max_size K, environment variances var.
         Seeds nothing: callers seed np.random first (habitat.__init__ draws the environment). '''
     m = cls(name)
     for k in range(n_patches):
         p = patch('%s%d' % (prefix, k), k, (2.0 * k, 0.0))
         for h in range(n_habs):
             mean = list(means[k][h]) if means is not None else list(SPECIES_MEANS[(k + h) % 2])
-            p.add_habitat('h%d' % h, h, (2.0 * k, float(h)), 2, ['env1', 'env2'], mean, [0.025, 0.025], L, L if W is None else W, K, global_index=gidx0 + k * n_habs + h)
+            p.add_habitat('h%d' % h, h, (2.0 * k, float(h)), 2, ['env1', 'env2'], mean, list(var), L, L if W is None else W, K, global_index=gidx0 + k * n_habs + h)
         m.add_patch(p.name, p)
     return m
 
 
-def make_mainland(n_habs=2, L=30, W=None, gidx0=0, means=None, cls=metacommunity):
+def make_mainland(n_habs=2, L=30, W=None, gidx0=0, means=None, cls=metacommunity, var=(0.025, 0.025)):
     ''' realistic mainland: one patch 'm0' with n_habs habitats of L x W (default 2 x 30x30 = 1800 sites), no dormancy, one species per habitat '''
-    return make_islands(1, n_habs, L=L, W=W, K=0, gidx0=gidx0, means=[means] if means is not None else [[SPECIES_MEANS[h % 2] for h in range(n_habs)]], name='mainland', cls=cls, prefix='m')
+    return make_islands(1, n_habs, L=L, W=W, K=0, gidx0=gidx0, means=[means] if means is not None else [[SPECIES_MEANS[h % 2] for h in range(n_habs)]], name='mainland', cls=cls, prefix='m', var=var)
 
 
 def rain_for(mainland, rate=0.001):

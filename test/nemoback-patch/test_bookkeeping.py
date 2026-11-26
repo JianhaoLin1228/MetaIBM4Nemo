@@ -1,5 +1,5 @@
 # Patch-level pool / microsite bookkeeping with fake individuals (no Nemo individuals are created):
-#   1 six clear-ups   2 disturbance   3 is_remove=False guards   4 equivalence with the original (git) on many seeds / shapes
+#   1 six clear-ups   2 disturbance   3 is_remove=False copies   4 equivalence with the original (git) on many seeds / shapes
 #   5 forced extras   6 natural extras (binomial)   7 sampling uniformity (chi-square)   8 edge shapes (warnings / errors recorded)
 import sys, math, random, warnings, traceback
 import numpy as np
@@ -92,32 +92,46 @@ for seed in range(40):
 out['disturbance_cases'] = n2
 print('2 disturbance: %d cases; return == sum of habitat counts, dormancy untouched, marker pools emptied, == original apart from markers (original returns None)' % n2)
 
-# ================================================================ 3. is_remove=False guards
+# ================================================================ 3. is_remove=False: a copy disperses / germinates, the original stays in its pool
+SOURCE_POOLS = {'O->I': ('offspring_pool',), 'OD->I': ('offspring_pool', 'dormancy_pool'), 'OD->sites': ('offspring_pool', 'dormancy_pool')}
+
+
+def copy_call(seed, fn, args, kwargs):
+    ''' one is_remove=False call on random_patch(seed, n=3), global random seeded; RETURN: (patch, return value, pools before, ids held before) '''
+    p = random_patch(seed, n=3); clear_recycled()
+    pools = {(h.name, q): list(getattr(h, q)) for h in habs(p) for q in POOLS}
+    held_ids = {id(x) for x in held(p)}
+    random.seed(seed)
+    return p, getattr(p, fn)(*args, **kwargs), pools, held_ids
+
+
 n3 = 0
 for seed in range(20):
     for key, fn in DISP.items():
-        p = random_patch(seed, n=3); clear_recycled()
-        b, st = snapshot(p), rng_state()
-        try: getattr(p, fn)(0.5, False); raise AssertionError('%s accepted is_remove=False' % fn)
-        except NotImplementedError: pass
-        try: getattr(p, fn)(0.5, is_remove=False); raise AssertionError('%s accepted is_remove=False (kw)' % fn)
-        except NotImplementedError: pass
-        assert snapshot(p) == b and same_rng_state(st, rng_state()) and RECYCLED == [], key + ' guard changed state / RNG'
+        tag = '%s seed=%d' % (key, seed)
+        p, r, pools, held_ids = copy_call(seed, fn, (0.5, False), {})
+        source = {x.label for (name, q), ls in pools.items() if q in SOURCE_POOLS[key] for x in ls}
+        assert all(getattr(p.set[name], q) == ls for (name, q), ls in pools.items() if q in SOURCE_POOLS[key]), tag + ' an original left its source pool'
+        new = [x for x in held(p) if id(x) not in held_ids]
+        assert all(x.label.endswith("'") and x.label[:-1] in source for x in new), tag + ' something other than a copy of a source-pool member arrived'
+        assert r == len(new) and all(l.endswith("'") for l in RECYCLED), (tag, r, len(new), RECYCLED)
+        check_invariants(p, None, tag)
+        pk, rk, _, _ = copy_call(seed, fn, (0.5,), {'is_remove': False})
+        assert rk == r and snapshot(pk) == snapshot(p), tag + ' keyword is_remove=False != positional'
         n3 += 1
     for fn in GERM:
-        p = random_patch(seed, n=3); b, st = snapshot(p), rng_state()
-        try: getattr(p, fn)(False); raise AssertionError('%s accepted is_remove=False' % fn)
-        except NotImplementedError: pass
-        assert snapshot(p) == b and same_rng_state(st, rng_state()), fn + ' guard changed state / RNG'
+        tag = '%s seed=%d' % (fn, seed)
+        p, r, pools, held_ids = copy_call(seed, fn, (False,), {})
+        assert all(getattr(p.set[name], q) == ls for (name, q), ls in pools.items()), tag + ' an original left its pool'
+        new = [x for x in held(p) if id(x) not in held_ids]
+        assert r == len(new) and RECYCLED == [] and all(x.label.endswith("'") and x.label[:-1] in {y.label for ls in pools.values() for y in ls} for x in new), (tag, r, len(new))
+        pm = random_patch(seed, n=3); random.seed(seed); rm = getattr(pm, fn)(True)
+        same_sites = all([[None if l is None else l.rstrip("'") for l in row] for row in C.hab_common.labels(h)] == C.hab_common.labels(hm) for h, hm in zip(habs(p), habs(pm)))
+        assert rm == r and same_sites, tag + ' copies do not germinate at the is_remove=True sites'
+        check_invariants(p, None, tag)
         n3 += 1
 out['is_remove_false_cases'] = n3
-print('3 is_remove=False: %d cases; the three individual-pool dispersals raise NotImplementedError before any RNG use / state change' % n3)
-# germinate(False) raising inside the first habitat: did an earlier habitat germinate? (habitat raises per call, patch loops habitats)
-p = random_patch(3, n=3, fill=0.3); b = snapshot(p)
-try: p.patch_local_germinate_from_offspring_and_immigrant_pool(False)
-except NotImplementedError: pass
-out['germinate_false_state_unchanged'] = snapshot(p) == b
-assert out['germinate_false_state_unchanged'], 'patch germinate(is_remove=False) changed state before raising'
+print('3 is_remove=False: %d cases; the three individual-pool dispersals and the three germinations: originals stay in their pools, only copies arrive (germination: at the is_remove=True sites)' % n3)
 
 # ================================================================ 4. equivalence with the original
 def run_pair(seed, fn, args_new, args_old, cls_old, rate_seed=None, mk=None):

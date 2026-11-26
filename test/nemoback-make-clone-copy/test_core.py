@@ -58,7 +58,14 @@ def md5(rel):
     return hashlib.md5(open(os.path.join(REPO, rel), 'rb').read()).hexdigest()
 
 
-CHANGED = git('diff', '--name-only').split()                    # the uncommitted migration (6 files expected)
+MIGRATION_COMMIT = 'ba3638b'                                    # the make_copy / make_clone migration (it was uncommitted when this suite was written)
+CHANGED = [f for f in git('diff', '--name-only', MIGRATION_COMMIT + '^', MIGRATION_COMMIT).split() if not f.startswith('test/')]   # its 6 source files (paths of that commit)
+EXT_NOW = 'metaibm/metacommunity_global_habitat_network.py'      # where extension/global_habitat_network.py lives now (moved in b17a947, mixin since 34be5e5)
+
+
+def now_path(rel):
+    ''' current path of a file of the migration commit '''
+    return EXT_NOW if rel == 'extension/global_habitat_network.py' else rel
 HEAD = git('rev-parse', '--short', 'HEAD').strip()
 
 
@@ -90,6 +97,11 @@ def v3_subclass(base, path, names):
     ns = {'_BASE': base, base.__name__: base, 'random': random, 'np': np, 'math': math, 'copy': copy}
     exec(compile(body, '<git %s:%s>' % (V3_COMMIT[path], path), 'exec'), ns)
     return ns[name]
+
+
+def quant_table(x, d):
+    ''' quanti allele values of axis d: ((strand 0, strand 1), ...) one row per locus -- what individual.genotype_table(d) returned before 9b626dc '''
+    return tuple(map(tuple, x.get_trait_alleles('quant', 'get_allele_value', trait_dim=d).tolist()))
 
 
 # ------------------------------------------------------------------ fake individuals: make_copy()
@@ -174,7 +186,7 @@ def copied_state(x):
     n = x.nemo_indi_obj
     return (x.species_id, x.gender, x.age, n.getAge(), n.getMotherID(), n.getFatherID(), n.getHome(), n.getPedigreeClass(), n.getFecundity(),
             tuple(n.getMatings(c) for c in range(5)), tuple(n.getRealizedFecundity(c) for c in range(5)),
-            tuple(tuple(x.genotype_table(d)) for d in range(x.traits_num)))
+            tuple(quant_table(x, d) for d in range(x.traits_num)))
 
 
 def species_params(name, init=0.2, traits=2, loci=40, mutation_rate=0.0001, env_variance=0.002025, mutation_variance=0.01):
@@ -199,11 +211,11 @@ def make_species(name='sp1', init=0.2, seed=1, traits=2, **kw):
 
 def genotypic_values(x):
     ''' additive genotypic value per quanti axis = sum of both allele values over the loci of that axis (Ve = 0 -> phenotype) '''
-    return [sum(a + b for a, b in x.genotype_table(d)) for d in range(x.traits_num)]
+    return [sum(a + b for a, b in quant_table(x, d)) for d in range(x.traits_num)]
 
 
 def alleles(x):
-    return tuple(tuple(x.genotype_table(d)) for d in range(x.traits_num))
+    return tuple(quant_table(x, d) for d in range(x.traits_num))
 
 
 def check_held(world, factories, tag=''):
@@ -312,7 +324,7 @@ def env_info():
     import pynemo  # noqa: F401
     from importlib.metadata import version
     return {'date': time.strftime('%Y-%m-%d %H:%M'), 'head': HEAD, 'head_subject': git('log', '-1', '--format=%s').strip(), 'branch': git('rev-parse', '--abbrev-ref', 'HEAD').strip(),
-            'changed': {f: md5(f) for f in CHANGED}, 'python': platform.python_version(), 'pynemo': version('pynemo'), 'numpy': np.__version__,
+            'changed': {now_path(f): md5(now_path(f)) for f in CHANGED}, 'python': platform.python_version(), 'pynemo': version('pynemo'), 'numpy': np.__version__,
             'machine': '%s, %s, %s CPUs' % (platform.platform(), subprocess.run(['sysctl', '-n', 'machdep.cpu.brand_string'], capture_output=True, text=True).stdout.strip() or platform.processor(), os.cpu_count())}
 
 
@@ -337,9 +349,8 @@ EXTRA = {}
 
 
 # ====================================================================== static
-LAYERS = ['metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', 'extension/global_habitat_network.py']
-SCANNED = sorted([os.path.join('metaibm', f) for f in os.listdir(os.path.join(C.REPO, 'metaibm')) if f.endswith('.py')] +
-                 [os.path.join('extension', f) for f in os.listdir(os.path.join(C.REPO, 'extension')) if f.endswith('.py')])
+LAYERS = ['metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', C.EXT_NOW]
+SCANNED = sorted([os.path.join('metaibm', f) for f in os.listdir(os.path.join(C.REPO, 'metaibm')) if f.endswith('.py')])
 NEMO_SEEDS = {'make_copy', 'make_clone', 'make_offspring', 'make_founder', 'recycle'}
 
 COPY_SITES = {   # A: the 10 is_remove=False branches -> number of make_copy() calls in each
@@ -348,7 +359,7 @@ COPY_SITES = {   # A: the 10 is_remove=False branches -> number of make_copy() c
                          'patch_dispersal_within_from_offspring_pool_and_dormancy_pool_to_immigrant_pool': 1},
     'metaibm/metacommunity.py': {'meta_colonize_from_propagules_rains': 1, 'pairwise_sexual_colonization_from_prpagules_rains': 2, 'dispersal_among_patches_from_offspring_pool_and_dormancy_pool': 1,
                                  'dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool': 1, 'dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool': 1},
-    'extension/global_habitat_network.py': {'dispersal_among_patches_in_global_habitat_network_from_offspring_pool_to_immigrant_pool': 1}}
+    C.EXT_NOW: {'dispersal_among_patches_in_global_habitat_network_from_offspring_pool_to_immigrant_pool': 1}}
 BIRTH_SITES = {'hab_asex_reproduce_mutate_with_num': 'make_clone', 'hab_mix_asex_reproduce_mutate_with_num': 'make_clone',
                'hab_sex_reproduce_mutate_with_num': 'make_offspring', 'hab_mix_sex_reproduce_mutate_with_num': 'make_offspring'}
 B_FUNCS = ['hab_asex_reproduce_mutate_with_num', 'hab_mix_asex_reproduce_mutate_with_num', 'hab_mix_sex_reproduce_mutate_with_num', 'hab_asexual_reprodece_germinate',
@@ -364,7 +375,7 @@ MIGRATION = {   # A + B + C + D (outer functions that got the tag)
                          'meta_mix_reproduce_mutate_into_offspring_pool', 'meta_dispersal_within_patch_from_offspring_to_immigrant_pool',
                          'meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool', 'meta_local_germinate_from_offspring_and_dormancy_pool',
                          'meta_local_germinate_from_offspring_and_immigrant_pool', 'meta_local_germinate_from_offspring_immigrant_and_dormancy_pool'],
-    'extension/global_habitat_network.py': list(COPY_SITES['extension/global_habitat_network.py'])}
+    C.EXT_NOW: list(COPY_SITES[C.EXT_NOW])}
 
 
 def read(rel, rev=None):
@@ -403,33 +414,33 @@ def sec_static():
     SRC = {f: read(f) for f in SCANNED}
 
     # ============================================================ S1-S5 leftovers of the reserved / pre-Nemo code
-    C.section('S1-S5 leftovers in metaibm/ + extension/')
+    C.section('S1-S5 leftovers in metaibm/')
     hits = [(f, t.start[0]) for f in SCANNED for t in tokenize.generate_tokens(io.StringIO(SRC[f]).readline) if t.type == tokenize.NAME and t.string == 'NotImplementedError']
-    C.ok('S1 no NotImplementedError (code) in metaibm/ + extension/', not hits, hits or '%d files scanned' % len(SCANNED))
+    C.ok('S1 no NotImplementedError (code) in metaibm/', not hits, hits or '%d files scanned' % len(SCANNED))
     hits = [(f, i + 1, m.group(0)) for f in SCANNED for i, line in enumerate(SRC[f].splitlines()) for m in re.finditer(r'TODO\((makeClone|copy_from|mixed)\)', line)]
     other_todo = sorted({m.group(0) for f in SCANNED for m in re.finditer(r'TODO\(\w+\)', SRC[f])})
-    C.ok('S2 no TODO(makeClone|copy_from|mixed) in metaibm/ + extension/', not hits, hits or 'other TODO tags left: %s' % other_todo)
+    C.ok('S2 no TODO(makeClone|copy_from|mixed) in metaibm/', not hits, hits or 'other TODO tags left: %s' % other_todo)
     hits = [(f, n.lineno) for f in SCANNED for n in ast.walk(ast.parse(SRC[f])) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == 'mutation']
-    C.ok('S3 no .mutation( call in metaibm/ + extension/', not hits, hits or None)
+    C.ok('S3 no .mutation( call in metaibm/', not hits, hits or None)
     hits = [(f, n.lineno) for f in SCANNED for n in ast.walk(ast.parse(SRC[f])) if (isinstance(n, ast.Attribute) and n.attr == 'genotype_set') or (isinstance(n, ast.Name) and n.id == 'genotype_set')]
-    C.ok('S4 no genotype_set in the code of metaibm/ + extension/', not hits, hits or None)
+    C.ok('S4 no genotype_set in the code of metaibm/', not hits, hits or None)
     ALLOWED_DEEPCOPY = {'self.empty_site_pos_ls', 'self.species_category'}      # position lists / dicts, no individuals
     dc = [(f, n.lineno, ast.unparse(n.args[0]) if n.args else '') for f in SCANNED for n in ast.walk(ast.parse(SRC[f]))
           if isinstance(n, ast.Call) and ((isinstance(n.func, ast.Attribute) and n.func.attr == 'deepcopy') or (isinstance(n.func, ast.Name) and n.func.id == 'deepcopy'))]
     bad = [d for d in dc if d[2] not in ALLOWED_DEEPCOPY]
-    C.ok('S5 no deepcopy of an individual in metaibm/ + extension/', not bad, bad or 'remaining deepcopy args: %s' % sorted({d[2] for d in dc}))
+    C.ok('S5 no deepcopy of an individual in metaibm/', not bad, bad or 'remaining deepcopy args: %s' % sorted({d[2] for d in dc}))
 
     # ============================================================ S6-S11 signatures equal to HEAD
-    C.section('S6-S11 signatures vs HEAD')
+    C.section('S6-S11 signatures: the migration commit vs its parent')
     ADDED = {'metaibm/individual.py': {'individual.make_copy'}, 'metaibm/indfactory.py': {'indfactory.make_clone'}}
     for k, f in enumerate(sorted(C.CHANGED)):
-        now, head = functions(read(f)), functions(read(f, 'HEAD'))
+        now, head = functions(read(f, C.MIGRATION_COMMIT)), functions(read(f, C.MIGRATION_COMMIT + '^'))
         added, removed = sorted(set(now) - set(head)), sorted(set(head) - set(now))
         changed = sorted(q for q in set(now) & set(head) if signature(now[q]) != signature(head[q]))
         good = set(added) == ADDED.get(f, set()) and not removed and not changed
-        C.ok('S%d signatures of %s == HEAD (+ %s)' % (6 + k, f, sorted(ADDED.get(f, [])) or 'nothing'), good,
+        C.ok('S%d signatures of %s in %s == its parent (+ %s)' % (6 + k, f, C.MIGRATION_COMMIT, sorted(ADDED.get(f, [])) or 'nothing'), good,
              {'added': added, 'removed': removed, 'changed': [(q, signature(head[q]), signature(now[q])) for q in changed]} if not good else '%d functions' % len(now))
-    if len(C.CHANGED) != 6: C.ok('changed files == the 6 of the migration', False, C.CHANGED)
+    if len(C.CHANGED) != 6: C.ok('changed source files of %s == the 6 of the migration' % C.MIGRATION_COMMIT, False, C.CHANGED)
 
     # ============================================================ S12 is_remove defaults
     C.section('S12 is_remove defaults (D1)')
@@ -489,7 +500,8 @@ def sec_static():
             n = calls(fn).count('make_copy')
             if n: sites[(f, short(q))] = n
         for name, n in COPY_SITES[f].items(): want[(f, name)] = n
-    C.ok('S23 make_copy() is called exactly in the 10 is_remove=False branches (11 call sites)', sites == want,
+    want.update({('metaibm/habitat.py', 'hab_sample_emigrants'): 1, ('metaibm/patch.py', 'patch_sample_emigrants'): 1})   # the is_remove=False branch of the disp-trait samplers (4737fad)
+    C.ok('S23 make_copy() is called exactly in the 10 is_remove=False branches (11 call sites) + the 2 disp-trait samplers (4737fad)', sites == want,
          {'unexpected': {k: v for k, v in sites.items() if want.get(k) != v}, 'missing': {k: v for k, v in want.items() if sites.get(k) != v}} if sites != want else '%d functions, %d call sites' % (len(sites), sum(sites.values())))
     hab = {short(q): fn for q, fn in functions(SRC['metaibm/habitat.py']).items()}
     bad = []

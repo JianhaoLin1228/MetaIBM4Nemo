@@ -35,6 +35,11 @@ DISP = {'O->I': 'patch_dispersal_within_from_offspring_pool_to_immigrant_pool', 
         'OD->sites': 'patch_dipersal_within_from_offspring_and_dormancy_pool'}
 
 
+def quant_alleles(indi, axis):
+    ''' quanti allele values of one axis: [[strand 0, strand 1], ...] one row per locus (individual.get_trait_alleles) '''
+    return indi.get_trait_alleles('quant', 'get_allele_value', trait_dim=axis).tolist()
+
+
 def v3_step(p, F, variant, dorm, t, rng, disturb_p=0.0, rate=0.5, check=True, tag='', stats=None):
     fs = list(F.values()); stats = stats if stats is not None else {}
     chk = (lambda ph: check_invariants(p, fs, '%s t=%d %s' % (tag, t, ph))) if check else (lambda ph: None)
@@ -143,7 +148,7 @@ def section_reproduction():
     err, n_off, nf, homes = 0.0, 0, 0, set()
     for rnd in range(6):
         by_h = {h.name: {x.individual_id: x for x in micro(h)} for h in habs(p)}
-        tables = {i: (x.gender, x.species_id, [x.genotype_table(a) for a in range(2)]) for d in by_h.values() for i, x in d.items()}
+        tables = {i: (x.gender, x.species_id, [quant_alleles(x, a) for a in range(2)]) for d in by_h.values() for i, x in d.items()}
         m0 = sg.minted_num
         r = p.patch_sex_reproduce_mutate_into_offspring_pool(1.0)
         assert r == sum(len(h.offspring_pool) for h in habs(p)) == sg.minted_num - m0, 'reproduce return != offspring minted'
@@ -154,7 +159,7 @@ def section_reproduction():
                 assert m.gender == 'female' and f.gender == 'male' and m.species_id == f.species_id == k.species_id and k.indfactory is m.indfactory
                 assert k.nemo_indi_obj.getHome() == h.global_index; homes.add(h.global_index)
                 for axis in range(2):
-                    tab = k.genotype_table(axis)
+                    tab = quant_alleles(k, axis)
                     err = max(err, abs(k.get_indi_phenotype_ls()[axis] - sum(a + b for a, b in tab)))
                     for (c0, c1), (m0_, m1), (f0, f1) in zip(tab, tables[k.mother_id][2][axis], tables[k.father_id][2][axis]):
                         assert (c1 in (m0_, m1) and c0 in (f0, f1)) or (c0 in (m0_, m1) and c1 in (f0, f1)), 'allele not inherited'
@@ -176,7 +181,7 @@ def section_reproduction():
         assert len(new) == r
         for h, k in new:
             assert k.mother_id in before[h.name] and k.father_id in before[h.name] and k.nemo_indi_obj.getHome() == h.global_index and k.indfactory is sg
-            for axis in range(2): err = max(err, abs(k.get_indi_phenotype_ls()[axis] - sum(a + b for a, b in k.genotype_table(axis))))
+            for axis in range(2): err = max(err, abs(k.get_indi_phenotype_ls()[axis] - sum(a + b for a, b in quant_alleles(k, axis))))
             nf_dir += k.gender == 'female'
         n_dir += r
         check_invariants(p, sg, 'direct birth %d' % rnd)
@@ -245,7 +250,8 @@ def section_lifecycle():
                 st['minted'] = minted(F)
                 out['K=%d %s disturbance=%s' % (K, variant, disturb)] = st
                 n += 1
-    assert any(v.get('extras') for v in out.values()), 'no OD->sites run produced extra migrants'
+    if not any(v.get('extras') for v in out.values()):                                                                  # since 140acc4 (per-row systematic rounding) natural extras are rare; forced extras: test_bookkeeping 5
+        finding('info', 'patch_dipersal_within_from_offspring_and_dormancy_pool', 'no OD->sites lifecycle run produced extra migrants (per-row systematic rounding keeps arrivals near the empty sites); the recycling of extras is exercised in test_bookkeeping.py section 5 (forced extras)')
     print('4 lifecycle: %d configurations x 40 steps, invariants after every phase, factory balance every step; OD->sites extras recycled %s' %
           (n, {k: v.get('extras') for k, v in out.items() if 'sites' in k}))
     return out
@@ -301,7 +307,9 @@ def section_getters():
     check_invariants(p, list(F.values()), 'getters')
     # environment offset: env values follow, patch_initialize after an offset finds no species (habitat behaviour, as the original)
     np.random.seed(0); p.patch_offset_environmental_values(['env1', 'env2'], [0.1, 0.1])
-    assert np.allclose(p.get_patch_microsites_environment_values('env1').mean(axis=1), [0.3, 0.6, 0.3], atol=0.05)
+    assert np.allclose([h.mean_env_ls[0] for h in habs(p)], [0.3, 0.6, 0.3])                                          # the offset moved every habitat mean by 0.1
+    se = 4 * np.sqrt(0.025) / np.sqrt(20)                                                                                # 4 standard errors of a 20-site mean (sd = sqrt(var))
+    assert np.allclose(p.get_patch_microsites_environment_values('env1').mean(axis=1), [0.3, 0.6, 0.3], atol=se)
     try: p.patch_initialize(F, TABLE); r = 'no error'
     except ValueError: r = 'ValueError'
     assert r == 'ValueError'
@@ -324,9 +332,9 @@ def section_memory():
     # (a) reference individuals in an untouched patch stay unchanged while another patch churns
     seed_all(51); F = species(51)
     np.random.seed(51); ref = make_patch(1, L=4, gidx0=1, name='ref'); ref.patch_initialize(F, TABLE)
-    state = lambda x: (x.gender, x.get_indi_phenotype_ls(), [x.genotype_table(a) for a in range(2)], x.nemo_indi_obj.getHome(), x.mother_id, x.father_id)
+    state = lambda x: (x.gender, x.get_indi_phenotype_ls(), [quant_alleles(x, a) for a in range(2)], x.nemo_indi_obj.getHome(), x.mother_id, x.father_id)
     snap = {x.individual_id: state(x) for x in held(ref)}
-    np.random.seed(52); p = make_patch(3, L=12, K=50, gidx0=70, means=[(0.2, 0.2), (0.5, 0.5), (0.2, 0.2)])
+    np.random.seed(52); p = make_patch(3, L=12, K=50, gidx0=70, means=[(0.2, 0.2), (0.5, 0.5), (0.2, 0.2)], var=(0.025 ** 2, 0.025 ** 2))   # environment sd 0.025, as before 7fa64f6: with sd sqrt(0.025) this patch dies out
     p.patch_initialize(F, TABLE)
     seen = {f.species_id: {int(x.nemo_indi_obj.this) for x in held([p, ref]) if x.indfactory is f} for f in F.values()}   # per factory: each IndFactory has its own recycling pool
     reuse_late, births_late, distinct_at = 0, 0, {}
@@ -469,7 +477,12 @@ def probe(i):
     for _ in range(3): p.patch_dead_selection(0.0, 5.0, 'niche_gaussian')
     p.patch_dead_selection(0.0, 0.5, 'niche_gaussian')
     name, fn = ASEX_MIX[i]
-    try: r = fn(p); res = 'returned %r' % (r,)
+    try:
+        r = fn(p)
+        check_invariants(p, list(F.values()), name)
+        recycle_everything(p)
+        assert all(f.minted_num == f.recycled_num for f in F.values()), 'factories not balanced after teardown'
+        res = 'returned %r; invariants hold, factories balanced' % (r,)
     except Exception as e: res = '%s: %s' % (type(e).__name__, str(e)[:70])
     return [name, res]
 
@@ -530,7 +543,7 @@ def section_edges_known():
     finding('known', 'sexual_birth_rate > 1 -> %s from random.sample at habitat level (one offspring per pair per call); invariants hold afterwards.' % errs['sexual_birth_rate 1.5'])
     finding('info', 'patch_initialize finds species by exact equality species_2_phenotype_ls.index(mean_env_ls): a tuple row vs list mean -> %s; reproduce_mode="Sexual" -> %s (gender unbound in hab_initialize, after residents were recycled); no validation (habitat-level, as in the habitat report).' % (errs['tuple mean_env_ls in table'], errs["reproduce_mode='Sexual'"]))
     finding('info', 'patch_initialize now returns None (the original returned 0); metacommunity.meta_initialize ignores the return value.')
-    # (4) asex / mix probes (not migrated), each in its own process (a SWIG deepcopy could crash it)
+    # (4) asex / mix probes (migrated in ba3638b: make_clone / make_offspring), each in its own process
     probes = []
     for i in range(len(ASEX_MIX)):
         pr = subprocess.run([sys.executable, os.path.join(HERE, 'test_nemo.py'), '--probe', str(i)], capture_output=True, text=True, cwd=HERE)
@@ -538,8 +551,8 @@ def section_edges_known():
         probes.append(json.loads(line[-1][6:]) if line else [ASEX_MIX[i][0], 'process died rc=%d' % pr.returncode])
     out['asex_mix_probes'] = probes
     for n, r in probes:
-        if 'calculation' not in n: assert r.startswith('TypeError'), (n, r)
-    finding('known', 'asex / mix patch functions are not migrated: ' + '; '.join('%s -> %s' % (n, r.split(':')[0] if r.startswith('TypeError') else r) for n, r in probes) + ' (TypeError = cannot pickle SwigPyObject in copy.deepcopy; the two marker calculations create no individual).')
+        assert r.startswith('returned') and r.endswith('invariants hold, factories balanced'), (n, r)
+    finding('info', 'asex / mix patch functions run on Nemo individuals: ' + '; '.join('%s -> %s' % (n, r.split(';')[0]) for n, r in probes) + ' (the two marker calculations create no individual).')
     print('9.2 global_index', gi_res, '| inputs', errs)
     print('9.4 asex / mix probes:', ['%s: %s' % (n[6:], r.split(':')[0]) for n, r in probes])
     assert all(f.minted_num == f.recycled_num for f in fs)

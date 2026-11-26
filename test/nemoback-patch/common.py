@@ -59,29 +59,35 @@ _STACK = {}
 
 
 def original_stack():
-    ''' full original stack: (patch, habitat) classes compiled from the original commit's patch.py + habitat.py (pre-NemoBackend on both layers) '''
+    ''' full original stack: (patch, habitat) classes compiled from the original commit's patch.py + habitat.py (pre-NemoBackend on both layers),
+        except patch_matrix_around, which is the current one (140acc4 changed the rounding of the dispersal matrices on purpose), and the habitat's
+        environment draw, which uses sqrt(var) as today (7fa64f6 fixed it on purpose) '''
     if not _STACK:
         hsrc = original_source('habitat').replace('from .individual import individual', 'individual = _INDIVIDUAL')
+        for var in ('var_e_index', 'var_i'):                            # 7fa64f6 fixed the environment draw on purpose: np.random.normal takes a standard deviation
+            assert hsrc.count('scale=%s,' % var) == 1, var
+            hsrc = hsrc.replace('scale=%s,' % var, 'scale=np.sqrt(%s),' % var)
         nh = {'__name__': 'orig_habitat', '_INDIVIDUAL': individual}
         exec(compile(hsrc, '<git %s:metaibm/habitat.py>' % ORIGINAL_COMMIT, 'exec'), nh)
         psrc = original_source('patch').replace('from .habitat import habitat', 'habitat = _ORIG_HABITAT')
         np_ = {'__name__': 'orig_patch', '_ORIG_HABITAT': nh['habitat']}
         exec(compile(psrc, '<git %s:metaibm/patch.py>' % ORIGINAL_COMMIT, 'exec'), np_)
+        np_['patch'].patch_matrix_around = patch.patch_matrix_around     # 140acc4 replaced the per-element stochastic rounding by per-row systematic rounding on purpose: the stack rounds as today
         _STACK.update(patch=np_['patch'], habitat=nh['habitat'])
     return _STACK['patch'], _STACK['habitat']
 
 
 # ------------------------------------------------------------------ building patches
-def make_patch(n_habs=3, L=4, K=0, gidx0=0, means=None, W=None, cls=patch, name='p1', sizes=None):
+def make_patch(n_habs=3, L=4, K=0, gidx0=0, means=None, W=None, cls=patch, name='p1', sizes=None, var=(0.025, 0.025)):
     ''' patch with n_habs habitats h0..h{n-1} (hab_index 0..n-1, global_index gidx0+k); means[k] = mean_env_ls of habitat k (default (0.2, 0.2));
-        sizes[k] = (L, W) overrides L / W per habitat. Seeds nothing: callers seed np.random first (habitat.__init__ draws the environment). '''
+        sizes[k] = (L, W) overrides L / W per habitat; var = the two environment variances. Seeds nothing: callers seed np.random first (habitat.__init__ draws the environment). '''
     p = cls(name, 0, (0, 0))
     takes_gi = 'global_index' in inspect.signature(cls.add_habitat).parameters
     for k in range(n_habs):
         mean = list(means[k]) if means is not None else [0.2, 0.2]
         l, w = sizes[k] if sizes is not None else (L, L if W is None else W)
         kw = dict(global_index=gidx0 + k) if takes_gi else {}
-        p.add_habitat('h%d' % k, k, (0, k), 2, ['env1', 'env2'], mean, [0.025, 0.025], l, w, K, **kw)
+        p.add_habitat('h%d' % k, k, (0, k), 2, ['env1', 'env2'], mean, list(var), l, w, K, **kw)
     return p
 
 

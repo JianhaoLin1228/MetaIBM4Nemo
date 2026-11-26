@@ -443,8 +443,8 @@ def print_header():
     import pynemo
     so_name = [f for f in os.listdir(os.path.dirname(pynemo.__file__)) if f.startswith('_nemo')][0]
     print('python %s | pynemo %s (%s md5 %s)' % (sys.executable, os.path.dirname(pynemo.__file__), so_name, md5(Path(pynemo.__file__).parent / so_name)))
-    for rel in ('metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', 'extension/global_habitat_network.py'):
-        print('  %-38s md5 %s' % (rel, md5(PROJECT_ROOT / rel)))
+    for rel in ('metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', 'metaibm/metacommunity_global_habitat_network.py'):
+        print('  %-48s md5 %s' % (rel, md5(PROJECT_ROOT / rel)))
 
 def parent_report(results, t_all):
     ''' print the markdown table; RETURN: exit code (1 on any FAIL) '''

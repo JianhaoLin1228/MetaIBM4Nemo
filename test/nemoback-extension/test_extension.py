@@ -1,4 +1,4 @@
-# test/nemoback-extension: tests of the migrated extension/global_habitat_network.py (NemoBackend, sexual). Every part runs in its own process (Nemo's RNG and
+# test/nemoback-extension: tests of the global-habitat-network mixin metaibm/metacommunity_global_habitat_network.py (formerly extension/global_habitat_network.py; NemoBackend, sexual). Every part runs in its own process (Nemo's RNG and
 # Individual::currentID are process-wide); helpers in common.py, full simulations in simulate_ext.py. Nothing in metaibm/, extension/, experiments/ is edited.
 # Originals = the git bodies (extension at its last commit, add_patch at HEAD) compiled into a subclass of the CURRENT metacommunity.
 #   python test_extension.py all [--quick|--full]          Step 0 baseline, smoke, static, perf, then registry / dispersal / marker / fuzz / sim in parallel, then TEST_REPORT.md
@@ -10,7 +10,7 @@
 #     dispersal  C: offspring network dispersal -- guard, patch_num < 2, equivalence vs v3 + removal, conservation, v3 copy statistics, capping, distance law, Nemo level, chains
 #     marker     D: marker network dispersal -- both is_remove modes vs v3, germinate-and-birth (habitat, home), known ValueError risk, default False -> True on GRFE births, chains
 #     perf       F: one call at 16 / 64 / 256 / 1024 habitats vs v3, shares kernel / matrix_around / sampling, a zero-skip variant (test-only) for the fix suggestion
-#     fuzz       G: random mixes of every meta operation + both network dispersals + guarded calls, invariants after each
+#     fuzz       G: random mixes of every meta operation + both network dispersals + is_remove=False copies, invariants after each
 #     sim        E: simulate_ext.py runs (3 groups + patch-level comparator, 2 scenarios), reproducibility, whole-run equivalence vs v3, ecology, high disturbance
 #     report     TEST_REPORT.md from results/*.json
 import os, re, ast, sys, json, time, glob, shutil, random, hashlib, inspect, platform, tempfile, subprocess, traceback, warnings, datetime
@@ -71,8 +71,8 @@ def _strip_comment(line):
 
 
 def _code_lines(src, name):
-    ''' stripped non-empty lines of a module-level def, docstring removed '''
-    fn = C._functions(src)[name]
+    ''' stripped non-empty lines of one extension function (v3 module-level def or mixin method), docstring removed '''
+    fn = C.ext_functions(src)[name]
     lines = src.splitlines()[fn.lineno - 1:fn.end_lineno]
     d = fn.body[0] if fn.body and isinstance(fn.body[0], ast.Expr) and isinstance(getattr(fn.body[0], 'value', None), ast.Constant) and isinstance(fn.body[0].value.value, str) else None
     skip = set(range(d.lineno - fn.lineno, d.end_lineno - fn.lineno + 1)) if d else set()
@@ -137,11 +137,12 @@ def smoke_main():
 # PART: static  (A)
 # ############################################################################
 EXT, META, DOCS = C.EXT_FILE, C.META_FILE, 'docs-developer/extension-global-habitat-network.md'
+MIGRATION_COMMIT, EXT_M = '53152d5', C.ORIGINAL_EXT_FILE          # A1 audits the diff of the migration commit (the extension still lived in extension/ then)
 STEP0_FILES = ['test/nemoback-metacommunity/test_metacommunity.py', 'test/nemoback-patch/test_chain.py']
 _DN = '(?:%s)' % '|'.join(map(re.escape, C.GIDX_DICT_NAMES))
 _FN = '(?:%s|%s)' % (OFF, MARK)
 AGREED = {
-    EXT: [('TYPE_CHECKING import', r'^from typing import TYPE_CHECKING$'),
+    EXT_M: [('TYPE_CHECKING import', r'^from typing import TYPE_CHECKING$'),
           ('TYPE_CHECKING import', r'^if TYPE_CHECKING: from metaibm import patch, metacommunity$'),
           ('registry rename', r'^def global_habitat_id_idx_registry\(self, patch_object\):$'),
           ('registry rename', r"^def global_habitat_network_registry\(self, patch_object: ?'patch'\):$"),
@@ -158,44 +159,59 @@ AGREED = {
           ('sampling', r"^if is_remove: migrants_to_j_offspring_marker_ls \+= h_i_object\.sample_offspring_without_replacement\(migrants_i_j_num, pool_name=\('offspring_marker_pool',\)\)$"),
           ('sampling', r'^else: migrants_to_j_offspring_marker_ls \+= random\.sample\(h_i_object\.offspring_marker_pool, migrants_i_j_num\)$'),
           ('install name', r'^cls\.global_habitat_id_idx_registry = global_habitat_id_idx_registry$'),
-          ('install name', r'^cls\.global_habitat_network_registry = global_habitat_network_registry$')],
+          ('install name', r'^cls\.global_habitat_network_registry = global_habitat_network_registry$'),
+          ('dead code removed: incremental_update_global_habitat_distance_matrix', r'^cls\.incremental_update_global_habitat_distance_matrix = incremental_update_global_habitat_distance_matrix$')],
     META: [('add_patch: registry call renamed', r'^self\.global_habitat_id_idx_registry\(patch_object\)'),
            ('add_patch: registry call renamed', r'^self\.global_habitat_network_registry\(patch_object\)'),
            ('add_patch: distance-matrix call moved into the registry', r'^self\.update_global_habitat_distance_matrix\(\)'),
            ('add_patch: distance-matrix call moved into the registry', r'^#self\.incremental_update_global_habitat_distance_matrix\(\)$')],
-    DOCS: [('docs heading renamed', r'^### `global_habitat_(id_idx_registry|network_registry)`$')]}
+    DOCS: [('docs heading renamed', r'^### `global_habitat_(id_idx_registry|network_registry)`$'),
+           ('docs: registry description follows the agreed changes (matrix rebuilt inside, record = global_index)', r'^Registers all habitats in `patch_object` into the global habitat network')]}
+REMOVED_FUNCS = {EXT_M: ['incremental_update_global_habitat_distance_matrix']}   # dead code removed after the last A1 run; accepted in the 53152d5 commit message
+
+
+def _removed_lines(path):
+    ''' Counter of the stripped source lines of REMOVED_FUNCS[path] in the migration commit's parent '''
+    if path not in REMOVED_FUNCS: return Counter()
+    src = C.git('show', '%s^:%s' % (MIGRATION_COMMIT, path)); lines = src.splitlines(); fns = C._functions(src)
+    return Counter(lines[i].strip() for name in REMOVED_FUNCS.get(path, []) for i in range(fns[name].lineno - 1, fns[name].end_lineno))
+
+
 LAYOUT = [r'^if self\.patch_num < 2:$', r"^log_info = '\[Dispersal among patches in global habitat network\] in %s: patch_num < 2", r'^return log_info$',
           r"^if self\.patch_num < 2: return '\[Dispersal among patches in global habitat network\]"]
 
 
 def _diff_lines(path):
     out = []
-    for l in C.git('diff', '-U0', 'HEAD', '--', path).splitlines():
+    for l in C.git('diff', '-U0', MIGRATION_COMMIT + '^', MIGRATION_COMMIT, '--', path).splitlines():
         if l.startswith(('+++', '---')) or not l.startswith(('+', '-')): continue
         out.append((l[0], l[1:]))
     return out
 
 
 def classify_diff():
-    ''' every +/- line of the three changed files: agreed label | comment only | blank | layout | UNEXPECTED '''
+    ''' every +/- line of the three files changed by the migration commit: agreed label | comment only | blank | layout | UNEXPECTED '''
     rows = []
-    for path in (EXT, META, DOCS):
+    for path in (EXT_M, META, DOCS):
         lines = _diff_lines(path)
         code = {s: Counter(_strip_comment(t.strip()) for k, t in lines if k == s) for s in '+-'}
+        removed = _removed_lines(path)
         for sign, text in lines:
             t = text.strip()
+            if sign == '-' and removed[t] > 0:
+                removed[t] -= 1; rows.append([path, sign, t[:160], 'dead code removed: incremental_update_global_habitat_distance_matrix']); continue
             lab = next((lab for lab, rx in AGREED[path] if re.match(rx, t)), None)
             if lab is None:
                 if not t: lab = 'blank line'
                 elif path != DOCS and _strip_comment(t) and code['+' if sign == '-' else '-'][_strip_comment(t)]: lab = 'comment only'
-                elif path == EXT and any(re.match(rx, t) for rx in LAYOUT): lab = 'layout: patch_num < 2 early return folded into one line'
+                elif path == EXT_M and any(re.match(rx, t) for rx in LAYOUT): lab = 'layout: patch_num < 2 early return folded into one line'
                 else: lab = 'UNEXPECTED'
             rows.append([path, sign, t[:160], lab])
     return rows
 
 
 def _import_order(first):
-    code = ('import sys; sys.path.insert(0, %r); %s; import metaibm, extension.global_habitat_network as e; '
+    code = ('import sys; sys.path.insert(0, %r); %s; import metaibm, metaibm.metacommunity_global_habitat_network as e; '
             'print("OK", hasattr(metaibm.metacommunity, "global_habitat_network_registry"), "patch" in vars(e), "metacommunity" in vars(e))') % (REPO, first)
     pr = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=HERE, env=PY_ENV)
     return pr.returncode, (pr.stdout.strip().splitlines() or [''])[-1], pr.stderr[-400:]
@@ -209,7 +225,7 @@ def _git_grep(pattern, extended=False):
 def _sig_ok(fn):
     sig = inspect.signature(fn); ps = list(sig.parameters.values()); names = [p.name for p in ps]
     return ('is_remove' in names and sig.parameters['is_remove'].default is True and names.index('is_remove') == names.index('method') + 1
-            and ps[-1].kind == inspect.Parameter.VAR_KEYWORD and names.index('is_remove') == len(names) - 2), str(sig)
+            and ps[-1].kind == inspect.Parameter.VAR_KEYWORD), str(sig)      # the disp-trait keywords (4737fad) sit between is_remove and **kwargs
 
 
 def static_main():
@@ -218,7 +234,7 @@ def static_main():
     # A1 git diff whitelist + repository state
     rows = classify_diff(); out['diff'] = rows
     bad = [r for r in rows if r[3] == 'UNEXPECTED']
-    check('A1 every changed line of extension / add_patch / docs is one of the agreed changes (or blank / comment / layout)', not bad, bad[:5])
+    check('A1 every line changed in extension / add_patch / docs by the migration commit %s is one of the agreed changes (or blank / comment / layout)' % MIGRATION_COMMIT, not bad, bad[:5])
     labels = Counter(r[3] for r in rows); out['diff_labels'] = dict(labels)
     for want in ('registry rename', 'record stores habitat.global_index', 'distance matrix recomputed inside the registry', 'is_remove in the signature', 'guard', 'else branch', 'sampling', 'install name', 'TYPE_CHECKING import'):
         check('A1 agreed change present: %s' % want, labels[want] > 0, labels[want])
@@ -227,45 +243,41 @@ def static_main():
         finding('info', '%s, %s' % (OFF, MARK) if any('patch_num' in r[2] for r in tolerated) else EXT,
                 'diff lines outside the agreed list, non-functional: %s (behaviour pinned by C2 / MB1 patch_num < 2 and the equivalence tests)' % ', '.join('%s x%d' % (k, v) for k, v in labels.items() if k in ('comment only', 'layout: patch_num < 2 early return folded into one line')),
                 evidence=['%s %s' % (r[1], r[2][:110]) for r in tolerated])
-    st = [l for l in C.git('status', '--porcelain').splitlines() if l]
-    mod = {l[3:] for l in st if not l.startswith('??')}; unt = {l[3:] for l in st if l.startswith('??')}
-    check('A1 working tree: modified == extension, metacommunity.py, docs (+ the two Step 0 test files); untracked == test/nemoback-extension/ only',
-          mod <= {EXT, META, DOCS} | set(STEP0_FILES) and {EXT, META, DOCS} <= mod and unt <= {'test/nemoback-extension/'}, st)
+    files = {l for l in C.git('show', '--name-only', '--format=', MIGRATION_COMMIT).splitlines() if l}
+    check('A1 migration commit %s changed exactly: extension, metacommunity.py, docs, the two Step 0 test files and test/nemoback-extension/' % MIGRATION_COMMIT,
+          files - {f for f in files if f.startswith('test/nemoback-extension/')} == {EXT_M, META, DOCS} | set(STEP0_FILES), sorted(files))
     # A2 signatures
     for name in (OFF, MARK):
         ok, s = _sig_ok(getattr(metacommunity, name))
         check('A2 %s: is_remove=True right after method, before **kwargs' % name[-40:], ok, s)
     # A3 sampling arguments, guard, else branch
-    fnm = C._functions(src)[MARK]
+    fnm = C.ext_functions(src)[MARK]
     calls = [n for n in ast.walk(fnm) if isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'sample_offspring_without_replacement']
     pn = [kw.value for c in calls for kw in c.keywords if kw.arg == 'pool_name']
     check("A3 marker: pool_name=('offspring_marker_pool',) is a TUPLE (a bare string would iterate its characters)",
           len(calls) == 1 and len(pn) == 1 and isinstance(pn[0], ast.Tuple) and [getattr(e, 'value', None) for e in pn[0].elts] == ['offspring_marker_pool'], '; '.join(ast.unparse(c) for c in calls))
     check('A3 marker: no guard (is_remove=False stays valid for markers)', not [n for n in ast.walk(fnm) if isinstance(n, ast.Raise)])
-    fno = C._functions(src)[OFF]
+    fno = C.ext_functions(src)[OFF]
     callso = [n for n in ast.walk(fno) if isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'sample_offspring_without_replacement']
     check('A3 offspring: sample_offspring_without_replacement(migrants_i_j_num) with the default pool (no pool_name)', len(callso) == 1 and not callso[0].keywords and len(callso[0].args) == 1, '; '.join(ast.unparse(c) for c in callso))
-    body = fno.body[1:] if fno.body and isinstance(fno.body[0], ast.Expr) and isinstance(getattr(fno.body[0], 'value', None), ast.Constant) else fno.body
-    first = body[0] if body else None
-    guard_first = isinstance(first, ast.If) and ast.unparse(first.test) == 'not is_remove' and isinstance(first.body[0], ast.Raise) and getattr(first.body[0].exc.func, 'id', '') == 'NotImplementedError'
-    check('A3 offspring: guard is the first statement (before patch_num < 2 and any RNG / state change)', guard_first, ast.unparse(first).splitlines()[0] if first else '')
-    msg = first.body[0].exc.args[0].value if guard_first and first.body[0].exc.args and isinstance(first.body[0].exc.args[0], ast.Constant) else None
-    check('A3 offspring: guard text == metacommunity.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool', msg is not None and msg == _meta_guard_message(), repr(msg))
+    check('A3 offspring: no guard left (ba3638b): nothing raises NotImplementedError', not [n for n in ast.walk(fno) if isinstance(n, ast.Raise)])
     code = _code_lines(src, OFF)
-    check('A3 offspring: else branch is `pass  # unreachable (guard above); TODO(copy_from) ...`', any(re.match(r'^else: pass\s+# unreachable \(guard above\); TODO\(copy_from\)', l) for l in code))
-    check('A3 offspring: no random.sample left in code (# comments stripped first)', not any('random.sample' in _strip_comment(l) for l in code))
+    check('A3 offspring: is_remove=False branch == `else: ... [indi_object.make_copy() for indi_object in random.sample(h_i_object.offspring_pool, migrants_i_j_num)]`',
+          any(re.match(r'^else: migrants_to_j_indi_object_ls \+= \[indi_object\.make_copy\(\) for indi_object in random\.sample\(h_i_object\.offspring_pool, migrants_i_j_num\)\]', _strip_comment(l)) for l in code))
+    check('A3 offspring: random.sample only inside the make_copy() branch (the originals stay in their source pool)', all('make_copy()' in l for l in code if 'random.sample' in _strip_comment(l)))
     # A4 TYPE_CHECKING
     tree = ast.parse(src)
     tc = [n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test) == 'TYPE_CHECKING']
-    check('A4 `from metaibm import patch, metacommunity` sits under `if TYPE_CHECKING:` (module level)', len(tc) == 1 and any(isinstance(b, ast.ImportFrom) and b.module == 'metaibm' for b in tc[0].body))
+    tc_names = {a.name for b in (tc[0].body if len(tc) == 1 else []) if isinstance(b, ast.ImportFrom) for a in b.names}
+    check('A4 patch / metacommunity are imported only under `if TYPE_CHECKING:` (module level)', len(tc) == 1 and {'patch', 'metacommunity'} <= tc_names, sorted(tc_names))
     check('A4 runtime: the names are not bound in the extension module (TYPE_CHECKING is False)', 'patch' not in vars(ext) and 'metacommunity' not in vars(ext))
-    for first_imp in ('import metaibm', 'import extension.global_habitat_network'):
+    for first_imp in ('import metaibm', 'import metaibm.metacommunity_global_habitat_network'):
         rc, line, err = _import_order(first_imp)
         check('A4 fresh process, %s first: imports work, nothing bound at runtime' % first_imp, rc == 0 and line == 'OK True False False', 'rc=%d %r %s' % (rc, line, err.strip()[-200:]))
-    anns = {n: {k: p.annotation for k, p in inspect.signature(getattr(ext, n)).parameters.items() if p.annotation is not inspect._empty} for n in (REG, OFF, MARK)}
+    anns = {n: {k: p.annotation for k, p in inspect.signature(getattr(C.EXT_API, n)).parameters.items() if p.annotation is not inspect._empty} for n in (REG, OFF, MARK)}
     check('A4 annotations are strings (never evaluated)', all(isinstance(v, str) for d in anns.values() for v in d.values()), anns)
     import typing
-    try: typing.get_type_hints(getattr(ext, REG)); gth = 'resolved'
+    try: typing.get_type_hints(getattr(C.EXT_API, REG)); gth = 'resolved'
     except NameError as e: gth = 'NameError: %s' % e
     out['get_type_hints'] = gth
     # A5 old name residue + A6 callers
@@ -304,12 +316,15 @@ def static_main():
     finding('info', MARK, 'live callers in experiments / playgrounds use the marker version with the DEFAULT is_remove -> they now MOVE markers (v3 copied); quantified in D4 / E',
             evidence=['%s:%d (%s)' % (c['file'], c['line'], c['kind']) for c in exp_calls])
     # A7 NemoBackend tags; todo(accepted)
-    tags = {n: 'NemoBackend' in (getattr(ext, n).__doc__ or '') for n in (REG, OFF, MARK)}
-    check('A7 no NemoBackend tag on the registry / the two network dispersals (they touch no Nemo object)', not any(tags.values()), tags)
-    all_tagged = [n for n, f in C._functions(src).items() if 'NemoBackend' in (ast.get_docstring(f) or '')]
-    check('A7 no function of the extension is tagged NemoBackend', not all_tagged, all_tagged)
+    tags = {n: 'NemoBackend' in (getattr(C.EXT_API, n).__doc__ or '') for n in (REG, OFF, MARK)}
+    check('A7 NemoBackend tag only on the offspring network dispersal (make_copy() since ba3638b); none on the registry / marker dispersal', tags == {REG: False, OFF: True, MARK: False}, tags)
+    nemo_calls = {'make_copy', 'make_clone', 'make_offspring', 'make_founder', 'recycle'}
+    fns = C.ext_functions(src)
+    all_tagged = sorted(n for n, f in fns.items() if 'NemoBackend' in (ast.get_docstring(f) or ''))
+    reaching = sorted(n for n, f in fns.items() if {getattr(c.func, 'attr', '') for c in ast.walk(f) if isinstance(c, ast.Call)} & nemo_calls)
+    check('A7 tagged NemoBackend == the functions that call make_copy / make_clone / make_offspring / make_founder / recycle', all_tagged == reaching, {'tagged': all_tagged, 'reaching Nemo': reaching})
     for n in (REG, OFF, MARK):
-        doc = [l.strip() for l in (getattr(ext, n).__doc__ or '').strip().splitlines()]
+        doc = [l.strip() for l in (getattr(C.EXT_API, n).__doc__ or '').strip().splitlines()]
         if not (len(doc) == 3 and doc[1].startswith('INPUT') and doc[2].startswith(('RETURN', 'OUTPUT'))):
             finding('todo', n, 'docstring kept as is (no three-line INPUT / RETURN format) -- accepted by the author', evidence=doc)
     spac = [m.group(0) for m in re.finditer(r"\b(?:self|patch_object):'\w+'", src)]
@@ -480,11 +495,18 @@ def registry_main():
     check('B0 new name installed', hasattr(metacommunity, REG))
     check('B0 old name gone', not hasattr(metacommunity, C.ORIGINAL_REGISTRY))
     def installed(src):
-        fn = C._functions(src)['install_global_habitat_network_methods']
+        ''' names the extension gives metacommunity: the install function's cls.<name> targets (v3), or the mixin's methods with __init__ for the field initialiser (current) '''
+        fns = C.ext_functions(src)
+        if 'install_global_habitat_network_methods' not in fns: return ['__init__'] + [n for n in fns if n != '_init_global_habitat_network_fields']
+        fn = fns['install_global_habitat_network_methods']
         return [t.attr for n in ast.walk(fn) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == 'cls']
     cur_inst, org_inst = installed(C.current_ext_source()), installed(C.original_ext_source())
-    renamed = [x if x != C.ORIGINAL_REGISTRY else REG for x in org_inst]
-    check('B0 install list == original with the one rename', cur_inst == renamed, 'diff %s' % sorted(set(cur_inst) ^ set(renamed)))
+    renamed = [x if x != C.ORIGINAL_REGISTRY else REG for x in org_inst if x not in REMOVED_FUNCS[EXT_M]]     # minus the dead code removed in 53152d5
+    check('B0 methods given to metacommunity == the v3 install list with the one rename', cur_inst == renamed, 'diff %s' % sorted(set(cur_inst) ^ set(renamed)))
+    init = C._functions(open(os.path.join(REPO, C.META_FILE)).read(), 'metacommunity')['__init__']
+    init_calls = [ast.unparse(c) for c in ast.walk(init) if isinstance(c, ast.Call)]
+    check('B0 mixin: metacommunity inherits %s and its __init__ calls self._init_global_habitat_network_fields()' % C.EXT_CLASS,
+          C.EXT_API in metacommunity.__mro__ and 'self._init_global_habitat_network_fields()' in init_calls, [c.__name__ for c in metacommunity.__mro__])
     calls = [l.strip() for l in open(os.path.join(REPO, C.META_FILE)).read().split('def add_patch')[1].split('\n    def ')[0].splitlines() if 'global_habitat' in l]
     check('B0 add_patch calls only the registry (matrix recomputed inside it)', len(calls) == 1 and calls[0].startswith('self.global_habitat_network_registry(patch_object)'), calls)
     check('B0 record attribute name read from _init_global_habitat_network_fields: %s' % C.GIDX_DICT, C.GIDX_DICT in C.GIDX_DICT_NAMES, C.GIDX_DICT)
@@ -528,12 +550,12 @@ def registry_main():
             evidence='pA.add_habitat("late") after add_patch -> not in global_habitat_id_ls, distance matrix stays 9 x 9', fix='validation module: forbid add_habitat after add_patch, or re-register the patch')
     # B4 the record is never used as a matrix index
     uses = []
-    for d in ('metaibm', 'extension', 'experiments', 'examples', 'playgrounds'):
+    for d in ('metaibm', 'experiments', 'examples', 'playgrounds'):
         for root, _, files in os.walk(os.path.join(REPO, d)):
             for f in files:
                 if f.endswith(('.py', '.ipynb')):
                     for i, ln in enumerate(open(os.path.join(root, f), errors='ignore'), 1):
-                        if any(nm in ln for nm in C.GIDX_DICT_NAMES): uses.append('%s:%d' % (os.path.relpath(os.path.join(root, f), REPO), i))
+                        if any(nm in _strip_comment(ln) for nm in C.GIDX_DICT_NAMES): uses.append('%s:%d' % (os.path.relpath(os.path.join(root, f), REPO), i))
     check('B4 the record (%s) is only touched in the extension (init + registry), never read as a matrix index' % '/'.join(C.GIDX_DICT_NAMES), len(uses) == 2 and all(u.startswith(C.EXT_FILE) for u in uses), uses)
     # B5 RNG: building draws exactly what v3 draws (in compare_world); B6 underflow
     out['underflow'] = underflow_part()
@@ -562,16 +584,19 @@ def dispersal_bookkeeping():
         m = C.make_islands(n_p, n_h, L=rng.choice((3, 4, 5)), W=rng.choice((3, 4)), K=rng.choice((0, 5, 20)), gidx0=100 + 50 * n_p, name='isl%d' % n_p)
         m.meta_initialize(F, C.TABLE); C.fill_pools(m); return m
     m3, m1 = world(5, 3, 2), world(6, 1, 2)
-    msg = _meta_guard_message()
     for m in (m3, m1):
         for style, call in (('keyword', lambda m: getattr(m, DISP)(0.3, is_remove=False)), ('positional', lambda m: getattr(m, DISP)(0.3, 'uniform', False)),
                             ('kernel kwargs', lambda m: getattr(m, DISP)(0.3, method='exponential', is_remove=False, rho=2))):
-            snap = C.full_snapshot([m3, m1], fs); err = None
+            habs = [m.set[p].set[h] for p, h in m.global_habitat_id_ls]
+            pools = [(h, q, list(getattr(h, q))) for h in habs for q in C.POOLS]
+            originals, held0 = C.held([m3, m1]), {id(x) for x in C.held([m3, m1])}
+            err = None
             try: call(m)
-            except NotImplementedError as e: err = str(e)
             except Exception as e: err = '%s: %s' % (type(e).__name__, e)
-            check('C1 is_remove=False (%s, patch_num=%d): NotImplementedError, text as metacommunity, state / random / np.random / minted / recycled / currentID unchanged' % (style, m.patch_num),
-                  err == msg and C.same_snapshot(snap, C.full_snapshot([m3, m1], fs)), repr(err)[:120])
+            new = [x for x in C.held([m3, m1]) if id(x) not in held0]
+            check('C1 is_remove=False (%s, patch_num=%d): no error, every pool keeps its originals, only copies arrive (patch_num < 2: none)' % (style, m.patch_num),
+                  err is None and all(x.is_alive for x in originals) and all(ls == [y for y in getattr(h, q) if id(y) in held0] for h, q, ls in pools)
+                  and (len(new) > 0) == (m.patch_num >= 2), '%s, %d copies' % (err, len(new)))
     snap = C.full_snapshot([m3, m1], fs)
     a = getattr(m1, DISP)(0.3); b = getattr(Ref, DISP)(m1, 0.3)
     check('C2 patch_num < 2 (default is_remove): returns the log at once (== v3 text), nothing changed', a == b and C.same_snapshot(snap, C.full_snapshot([m3, m1], fs)), a.strip()[:100])
@@ -815,7 +840,8 @@ def dispersal_main():
             check('C5 m=%s: expected immigrants per destination, current (move) == v3 (copy) (Welch, Bonferroni alpha %.4g; %d calls each)' % (rate, alpha, cst['R']), min(r['p_current_vs_v3']) > alpha, r)
         for rate in ('0.9', '1.0'):
             r = cst['rates'][rate]
-            check('C5 m=%s: current total <= v3 total (removal caps what v3 over-copied)' % rate, r['total_current'] <= r['total_v3'] + 1e-9, r)
+            check('C5 m=%s: current total <= v3 total, or every destination mean == v3 (Welch, Bonferroni alpha %.4g): since 140acc4 the per-row rounding rarely over-requests' % (rate, alpha),
+                  r['total_current'] <= r['total_v3'] + 1e-9 or min(r['p_current_vs_v3']) > alpha, r)
         check('C5 sanity: the test detects nothing between two independent current samples (m=0.5)', min(cst['rates']['0.5']['p_current_vs_current']) > alpha)
         check('C5 which source individual migrates is uniform (chi2, habitat 0, m=0.5)', cst['rates']['0.5']['pick_uniform_p'] > 0.001, cst['rates']['0.5']['pick_uniform_p'])
     # C6 truncation
@@ -1070,7 +1096,7 @@ def marker_main():
 # ############################################################################
 def _variant_cls(name, inserts):
     ''' test-only subclass with the CURRENT body of `name`, plus one line inserted after each anchor line (same indentation); never written to the repo '''
-    src = C.current_ext_source(); fn = C._functions(src)[name]
+    src = C.current_ext_source(); fn = C.ext_functions(src)[name]
     lines = C._cut(src, fn, '    ').split('\n')
     for anchor, extra in inserts:
         k = [i for i, l in enumerate(lines) if l.strip() == anchor]
@@ -1230,11 +1256,11 @@ def fuzz_worker(seed, n_runs, n_ops):
                 k, kw = kern(); return getattr(isl, MARK)(rng.choice(RATES), method=k, is_remove=flag, **kw)
             return f
         def guard():
-            snap = C.full_snapshot([ml, isl], fs)
+            pools = [(h, q, list(getattr(h, q))) for h in C.all_habs(isl) for q in C.POOLS]
+            originals, held0 = C.held([ml, isl]), {id(x) for x in C.held([ml, isl])}
             k, kw = kern()
-            try: getattr(isl, OFF)(rng.choice(RATES), method=k, is_remove=False, **kw); raise AssertionError('no NotImplementedError')
-            except NotImplementedError: pass
-            assert C.same_snapshot(snap, C.full_snapshot([ml, isl], fs)), 'guarded call changed something'
+            getattr(isl, OFF)(rng.choice(RATES), method=k, is_remove=False, **kw)
+            assert all(x.is_alive for x in originals) and all(ls == [y for y in getattr(h, q) if id(y) in held0] for h, q, ls in pools), 'is_remove=False recycled / moved an original'
             out['guards'] += 1
         def getters():
             k, kw = kern(); r = rng.choice(RATES)
@@ -1262,7 +1288,7 @@ def fuzz_worker(seed, n_runs, n_ops):
                'patch-level among offspring+dormancy->immigrant': among('dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool'),
                'patch-level among offspring+dormancy (sites)': among('dispersal_among_patches_from_offspring_pool_and_dormancy_pool'),
                'NETWORK offspring (is_remove=True)': net_off, 'NETWORK markers is_remove=True': net_mark(True), 'NETWORK markers is_remove=False': net_mark(False),
-               'NETWORK offspring is_remove=False (guard)': guard, 'network getters': getters,
+               'NETWORK offspring is_remove=False (copies)': guard, 'network getters': getters,
                'germinate offspring+immigrant': lambda: isl.meta_local_germinate_from_offspring_and_immigrant_pool(),
                'germinate offspring+dormancy': lambda: isl.meta_local_germinate_from_offspring_and_dormancy_pool(),
                'germinate offspring+immigrant+dormancy': lambda: isl.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(),
@@ -1304,7 +1330,7 @@ def fuzz_main():
     for r in res: kinds.update(r['kinds']); allowed.update(r['allowed'])
     check('G %d random operations (%d kinds, %d processes x %d runs x %d ops): invariants after each, teardown minted == recycled after every run, no unexpected exception' % (tot, len(kinds), n_proc, runs, ops),
           not errors and tot >= Q(3000, 9000), errors[:3])
-    check('G guarded is_remove=False calls (offspring network): NotImplementedError + full snapshot unchanged', sum(r['guards'] for r in res) > 0, sum(r['guards'] for r in res))
+    check('G is_remove=False calls (offspring network): originals stay alive in their pools, only copies arrive', sum(r['guards'] for r in res) > 0, sum(r['guards'] for r in res))
     return {'ops': tot, 'kinds': dict(kinds), 'allowed': dict(allowed), 'guards': sum(r['guards'] for r in res), 'errors': errors}
 
 
@@ -1572,8 +1598,8 @@ PARTS_INFO = [('smoke', 'one step of each flow (marker True / False, pool) with 
               ('marker', 'D: marker network dispersal -- both modes vs v3 (%d seeds each), germinate-and-birth homes, ValueError risk, default effect on GRFE births, chains' % N_EQUIV),
               ('sim', 'E: full simulations (2 scenarios x 3 groups + patch-level comparator), reproducibility, whole-run equivalence vs v3, ecology, disturbance'),
               ('perf', 'F: one call at H = 16 / 64 / 256 / 1024 vs v3, cost breakdown, zero-skip variant'),
-              ('fuzz', 'G: random mixes of every meta operation + both network dispersals + guarded calls')]
-FILES = ['extension/global_habitat_network.py', 'metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', DOCS]
+              ('fuzz', 'G: random mixes of every meta operation + both network dispersals + is_remove=False copies')]
+FILES = ['metaibm/metacommunity_global_habitat_network.py', 'metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', DOCS]
 
 
 def esc(s): return str(s if s is not None else '').replace('|', '/').replace('\n', ' ')
@@ -1590,7 +1616,7 @@ def checks_table(d):
 
 def coverage_rows():
     src, osrc = C.current_ext_source(), C.original_ext_source()
-    cur, org = C._functions(src), C._functions(osrc)
+    cur, org = C.ext_functions(src), C.ext_functions(osrc)
     def strip_doc(fn):
         fn = ast.parse(ast.unparse(fn)).body[0]
         if fn.body and isinstance(fn.body[0], ast.Expr) and isinstance(getattr(fn.body[0], 'value', None), ast.Constant): fn.body = fn.body[1:] or [ast.Pass()]
@@ -1624,8 +1650,8 @@ def report_main():
     import importlib.metadata as md
     allr = load('all'); L = []
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    L += ['# extension/global_habitat_network.py test report (NemoBackend, sexual)', '',
-          'Generated %s by `test/nemoback-extension/test_extension.py %s` (mode `%s`). Scope: `extension/global_habitat_network.py` (the registry and the two network dispersals migrated to NemoBackend) '
+    L += ['# metaibm/metacommunity_global_habitat_network.py test report (NemoBackend, sexual)', '',
+          'Generated %s by `test/nemoback-extension/test_extension.py %s` (mode `%s`). Scope: `metaibm/metacommunity_global_habitat_network.py` (formerly `extension/global_habitat_network.py`: the registry and the two network dispersals migrated to NemoBackend) '
           'and `metacommunity.add_patch`, on the NemoBackend call chain metacommunity -> patch -> habitat -> indfactory -> individual; sexual only.' % (now, 'all --' + MODE if allr else 'report', MODE), '']
     # Environment
     L += ['## Environment', '']

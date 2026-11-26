@@ -55,10 +55,21 @@ def main():
     step('patch_initialize (re-initialize, dormancy kept)', lambda: p.patch_initialize(F, [[0.2, 0.2], [0.5, 0.5]]))
     step('patch_clear_up_dormancy_pool', p.patch_clear_up_dormancy_pool)
     step('patch_clear_up_microsite_individuals', p.patch_clear_up_microsite_individuals)
-    CURRENT[0] = 'dispersal(is_remove=False)'
+    step('patch_initialize (for the is_remove=False dispersals)', lambda: p.patch_initialize(F, [[0.2, 0.2], [0.5, 0.5]]))
+    step('patch_dead_selection', lambda: p.patch_dead_selection(0.3, 0.5, 'niche_gaussian'))
+    step('patch_sex_reproduce_mutate_into_offspring_pool', lambda: p.patch_sex_reproduce_mutate_into_offspring_pool(1.0))
+    n_copies = 0
     for fn in (p.patch_dispersal_within_from_offspring_pool_to_immigrant_pool, p.patch_dispersal_within_from_offspring_pool_and_dormancy_pool_to_immigrant_pool, p.patch_dipersal_within_from_offspring_and_dormancy_pool):
-        try: fn(0.5, False); raise AssertionError('no NotImplementedError')
-        except NotImplementedError: pass
+        sources = [(h, list(h.offspring_pool), list(h.dormancy_pool)) for h in habs(p)]
+        originals = {id(x) for h, o, d in sources for x in o + d}
+        held_before = {id(x) for h in habs(p) for x in [y for row in h.set['microsite_individuals'] for y in row if y is not None] + h.offspring_pool + h.immigrant_pool + h.dormancy_pool}
+        step('%s(is_remove=False)' % fn.__name__, lambda fn=fn: fn(0.5, False))
+        assert all(h.offspring_pool == o and h.dormancy_pool == d for h, o, d in sources), 'is_remove=False: an original left its source pool'
+        new = [x for h in habs(p) for x in [y for row in h.set['microsite_individuals'] for y in row if y is not None] + h.offspring_pool + h.immigrant_pool + h.dormancy_pool if id(x) not in held_before]
+        assert not any(id(x) in originals for x in new), 'is_remove=False: an original dispersed instead of a copy'
+        n_copies += len(new)
+    assert n_copies > 0, 'no copy dispersed'
+    step('patch_clear_up_offspring_pool + immigrant_pool + dormancy_pool', lambda: p.patch_clear_up_offspring_pool() + p.patch_clear_up_immigrant_pool() + p.patch_clear_up_dormancy_pool())
     step('teardown (recycle_everything)', lambda: recycle_everything(p))
     assert all(f.minted_num == f.recycled_num for f in fs)
     for f in fs: f.purge_recycling_pool()

@@ -93,7 +93,7 @@ def make_clone(path, apply_changes):
     common = git('rev-parse', '--git-common-dir')
     src = os.path.abspath(os.path.join(REPO, common, '..')) if not os.path.isabs(common) else os.path.dirname(common)
     subprocess.run(['git', 'clone', '-q', '--no-hardlinks', src, path], check=True)
-    subprocess.run(['git', 'checkout', '-q', '-b', 'features/developing', 'origin/features/developing'], cwd=path, check=True)
+    subprocess.run(['git', 'checkout', '-q', '-B', 'features/developing', 'origin/features/developing'], cwd=path, check=True)   # -B: the clone may already have it (source checked out on it)
     info = {'path': path, 'source': src, 'head': git('rev-parse', '--short', 'HEAD', cwd=path), 'local_head': git('rev-parse', '--short', 'HEAD')}
     changed = git('diff', '--name-only').split()
     if apply_changes:

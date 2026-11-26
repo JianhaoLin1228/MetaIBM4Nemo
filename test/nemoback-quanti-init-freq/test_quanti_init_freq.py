@@ -569,9 +569,9 @@ def run_child(group, root=PROJECT_ROOT, py=sys.executable):
     return checks, data, raw, time.time() - t0
 
 def head_copy():
-    ''' metaibm/ + extension/ of the working tree with HEAD's indfactory.py, in a temp dir '''
+    ''' metaibm/ of the working tree with HEAD's indfactory.py, in a temp dir '''
     d = Path(tempfile.mkdtemp(prefix='qif_head_'))
-    for pkg in ('metaibm', 'extension'): shutil.copytree(PROJECT_ROOT / pkg, d / pkg, ignore=shutil.ignore_patterns('__pycache__'))
+    for pkg in ('metaibm',): shutil.copytree(PROJECT_ROOT / pkg, d / pkg, ignore=shutil.ignore_patterns('__pycache__'))
     head = subprocess.run(['git', 'show', 'HEAD:metaibm/indfactory.py'], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
     (d / 'metaibm' / 'indfactory.py').write_text(head)
     return d

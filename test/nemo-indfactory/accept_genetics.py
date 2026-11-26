@@ -1,4 +1,4 @@
-# genotype_table / phenotype / inheritance read back correctly through individual.py
+# quanti allele values (get_trait_alleles) / phenotype / inheritance read back correctly through individual.py
 from common import nemo_params, indfactory
 
 sp = indfactory('sp_gen', ['pheno1', 'pheno2'], nemo_params('sp_gen', 0.3, mutation_rate=0.0, env_variance=0.0), seed=7)
@@ -9,7 +9,7 @@ founders = [sp.make_founder('female' if i % 2 == 0 else 'male') for i in range(1
 max_err = 0.0
 for indi in founders:
     for axis in range(sp.traits_num):
-        table = indi.genotype_table(axis)
+        table = indi.get_trait_alleles('quant', 'get_allele_value', trait_dim=axis).tolist()      # [(strand 0, strand 1), ...] one row per locus
         assert len(table) == 20, len(table)
         max_err = max(max_err, abs(indi.get_indi_phenotype_ls()[axis] - sum(a + b for a, b in table)))
 print('max |phenotype - sum(alleles)| = %.3e' % max_err)
@@ -27,7 +27,7 @@ votes = {0: 0, 1: 0}
 for _ in range(30):
     child = sp.make_offspring(mother, father, 'female')
     for axis in range(sp.traits_num):
-        for (c0, c1), (m0, m1), (f0, f1) in zip(child.genotype_table(axis), mother.genotype_table(axis), father.genotype_table(axis)):
+        for (c0, c1), (m0, m1), (f0, f1) in zip(*(indi.get_trait_alleles('quant', 'get_allele_value', trait_dim=axis).tolist() for indi in (child, mother, father))):
             if c1 in (m0, m1) and c0 in (f0, f1): votes[1] += 1
             elif c0 in (m0, m1) and c1 in (f0, f1): votes[0] += 1
             else: raise AssertionError('allele not inherited from parents')

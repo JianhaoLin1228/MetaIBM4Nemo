@@ -118,7 +118,7 @@ def bookkeeping_main():
     # ================================================================ 1. R1: every is_remove default is True
     defaults = {}
     for name, fn in vars(metacommunity).items():
-        if inspect.isfunction(fn) and fn.__module__ != 'extension.global_habitat_network' and 'is_remove' in inspect.signature(fn).parameters:   # extension methods are tested in test/nemoback-extension
+        if inspect.isfunction(fn) and fn.__module__ != 'metaibm.metacommunity_global_habitat_network' and 'is_remove' in inspect.signature(fn).parameters:   # global-habitat-network methods: test/nemoback-extension
             defaults[name] = inspect.signature(fn).parameters['is_remove'].default
     odefaults = {n: next((ast.literal_eval(d) for a, d in zip(f.args.args[len(f.args.args) - len(f.args.defaults):], f.args.defaults) if a.arg == 'is_remove'), None) for n, f in OFN.items() if any(a.arg == 'is_remove' for a in f.args.args)}
     assert defaults and all(v is True for v in defaults.values()), {k: v for k, v in defaults.items() if v is not True}
@@ -126,60 +126,64 @@ def bookkeeping_main():
     out['R1'] = {'functions': len(defaults), 'now': {k: v for k, v in defaults.items()}, 'original': odefaults}
     print('1 R1: %d metacommunity functions take is_remove, every default is True (original: %s)' % (len(defaults), sorted(set(map(str, odefaults.values())))))
 
-    # ================================================================ 2. R3 (static): unreachable else branches are `pass  # ... TODO(copy_from)`; guards come first
-    GUARDED_META = ['meta_colonize_from_propagules_rains', 'pairwise_sexual_colonization_from_prpagules_rains', 'dispersal_among_patches_from_offspring_pool_and_dormancy_pool',
-                    'dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool', 'dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool']
+    # ================================================================ 2. R3 (static): no is_remove guard is left; is_remove=False is a real branch (ba3638b)
+    COPY_META = ['meta_colonize_from_propagules_rains', 'pairwise_sexual_colonization_from_prpagules_rains', 'dispersal_among_patches_from_offspring_pool_and_dormancy_pool',
+                 'dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool', 'dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool']    # the copies are made here (make_copy)
+    PASS_DOWN = {'meta_dispersal_within_patch_from_offspring_to_immigrant_pool': 'patch_dispersal_within_from_offspring_pool_to_immigrant_pool',
+                 'meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool': 'patch_dispersal_within_from_offspring_pool_and_dormancy_pool_to_immigrant_pool',
+                 'meta_dispersal_within_patch_from_offspring_and_dormancy_pool': 'patch_dipersal_within_from_offspring_and_dormancy_pool',
+                 'meta_local_germinate_from_offspring_and_dormancy_pool': 'patch_local_germinate_from_offspring_and_dormancy_pool',
+                 'meta_local_germinate_from_offspring_and_immigrant_pool': 'patch_local_germinate_from_offspring_and_immigrant_pool',
+                 'meta_local_germinate_from_offspring_immigrant_and_dormancy_pool': 'patch_local_germinate_from_offspring_immigrant_and_dormancy_pool'}   # is_remove goes down to the patch layer
     LINES = SRC.splitlines()
     r3 = {}
     for name, f in FN.items():
-        body = f.body[1:] if ast.get_docstring(f) is not None else f.body
-        guard = bool(body) and isinstance(body[0], ast.If) and ast.unparse(body[0].test) == 'not is_remove' and isinstance(body[0].body[0], ast.Raise) and 'NotImplementedError' in ast.unparse(body[0].body[0])
-        ifs = [n for n in ast.walk(f) if isinstance(n, ast.If) and ast.unparse(n.test) == 'is_remove']
-        if not (guard or ifs): continue
-        branches = []
-        for n in ifs:
-            if guard:
-                ok = len(n.orelse) == 1 and isinstance(n.orelse[0], ast.Pass) and 'TODO(copy_from)' in LINES[n.orelse[0].lineno - 1] and 'unreachable' in LINES[n.orelse[0].lineno - 1]
-            else:
-                ok = not n.orelse or not (len(n.orelse) == 1 and isinstance(n.orelse[0], ast.Pass))    # unguarded (marker) paths keep a real is_remove=False branch (or none)
-            branches.append((n.lineno, ok))
-        r3[name] = {'guard_first': guard, 'is_remove_branches': branches}
-    assert sorted(n for n, v in r3.items() if v['guard_first']) == sorted(GUARDED_META), sorted(n for n, v in r3.items() if v['guard_first'])
-    assert all(ok for v in r3.values() for _, ok in v['is_remove_branches']), {n: v for n, v in r3.items() if not all(ok for _, ok in v['is_remove_branches'])}
-    n_else = sum(len(v['is_remove_branches']) for n, v in r3.items() if v['guard_first'])
+        if 'is_remove' not in [a.arg for a in f.args.args]: continue
+        seg = '\n'.join(LINES[f.lineno - 1:f.end_lineno])
+        ifs = [n for n in ast.walk(f) if isinstance(n, ast.If) and 'is_remove' in ast.unparse(n.test)]
+        calls = [c for c in ast.walk(f) if isinstance(c, ast.Call) and (any(k.arg == 'is_remove' for k in c.keywords) or any(isinstance(a, ast.Name) and a.id == 'is_remove' for a in c.args))]
+        r3[name] = {'guard_or_todo': 'NotImplementedError' in seg or 'TODO(copy_from)' in seg, 'make_copy_calls': seg.count('make_copy('),
+                    'empty_else': [n.lineno for n in ifs if len(n.orelse) == 1 and isinstance(n.orelse[0], ast.Pass)],
+                    'passes_is_remove_to': sorted({ast.unparse(c.func).split('.')[-1] for c in calls})}
+    assert not [n for n, v in r3.items() if v['guard_or_todo'] or v['empty_else']], {n: v for n, v in r3.items() if v['guard_or_todo'] or v['empty_else']}
+    assert all(r3[n]['make_copy_calls'] > 0 for n in COPY_META), {n: r3[n] for n in COPY_META}
+    assert all(PASS_DOWN[n] in r3[n]['passes_is_remove_to'] for n in PASS_DOWN), {n: r3[n] for n in PASS_DOWN}
     out['R3'] = r3
-    print('2 R3: the 5 meta-layer guards are the first statement (after the docstring); their %d `else` branches are `pass  # unreachable ... TODO(copy_from)`; marker paths keep a live is_remove=False branch' % n_else)
+    print('2 R3: %d functions take is_remove: no guard / unreachable else left; the 5 meta-layer copy paths call make_copy(), 6 pass is_remove to the patch layer' % len(r3))
 
-    # ================================================================ 3. R2: is_remove=False raises before any RNG use / state change
-    GUARDS = [('meta_colonize_from_propagules_rains', 'meta', lambda ml, isl, kw: isl.meta_colonize_from_propagules_rains(ml, rain_for(ml), **kw), lambda ml, isl: isl.meta_colonize_from_propagules_rains(ml, rain_for(ml), False)),
-              ('pairwise_sexual_colonization_from_prpagules_rains', 'meta', lambda ml, isl, kw: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 6.4, **kw), lambda ml, isl: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 6.4, False)),
-              ('dispersal_among_patches_from_offspring_pool_and_dormancy_pool', 'meta', lambda ml, isl, kw: isl.dispersal_among_patches_from_offspring_pool_and_dormancy_pool(0.5, method='exponential', rho=2, **kw), lambda ml, isl: isl.dispersal_among_patches_from_offspring_pool_and_dormancy_pool(0.5, 'uniform', False)),
-              ('dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool', 'meta', lambda ml, isl, kw: isl.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(0.5, 'uniform', False)),
-              ('dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool', 'meta', lambda ml, isl, kw: isl.dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(0.5, 'uniform', False)),
-              ('meta_dispersal_within_patch_from_offspring_to_immigrant_pool', 'patch', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_to_immigrant_pool(0.5, False)),
-              ('meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool', 'patch', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(0.5, False)),
-              ('meta_dispersal_within_patch_from_offspring_and_dormancy_pool', 'patch', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_pool(0.5, False)),
-              ('meta_local_germinate_from_offspring_and_dormancy_pool', 'habitat', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_and_dormancy_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_and_dormancy_pool(False)),
-              ('meta_local_germinate_from_offspring_and_immigrant_pool', 'habitat', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_and_immigrant_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_and_immigrant_pool(False)),
-              ('meta_local_germinate_from_offspring_immigrant_and_dormancy_pool', 'habitat', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(False))]
-    n3, layer_seen = 0, {}
-    for seed in range(12):
-        for n_p in ((3, 1) if seed < 4 else (3,)):                                       # 1-patch islands: the guard must come before the patch_num < 2 early return
-            ml, isl = world(seed, n_patches=n_p)
-            for name, layer, kw_call, pos_call in GUARDS:
-                for call in (lambda: kw_call(ml, isl, {'is_remove': False}), lambda: pos_call(ml, isl)):
-                    snap = full_snapshot([ml, isl], FS)
-                    try: call(); raise AssertionError('%s accepted is_remove=False' % name)
-                    except NotImplementedError as e: msg = str(e)
-                    assert same_snapshot(snap, full_snapshot([ml, isl], FS)), '%s seed=%d patches=%d: guard changed state / RNG / counters' % (name, seed, n_p)
-                    layer_seen.setdefault(name, set()).add(('copy_from' if 'operator=' in msg else 'makeClone' if 'makeClonedOffsprg' in msg else '?', layer))
+    # ================================================================ 3. R2: is_remove=False -> every original stays where it was, only copies (make_copy) arrive
+    COPY_PATHS = [('meta_colonize_from_propagules_rains', lambda ml, isl, kw: isl.meta_colonize_from_propagules_rains(ml, rain_for(ml), **kw), lambda ml, isl: isl.meta_colonize_from_propagules_rains(ml, rain_for(ml), False)),
+                  ('pairwise_sexual_colonization_from_prpagules_rains', lambda ml, isl, kw: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 6.4, **kw), lambda ml, isl: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 6.4, False)),
+                  ('dispersal_among_patches_from_offspring_pool_and_dormancy_pool', lambda ml, isl, kw: isl.dispersal_among_patches_from_offspring_pool_and_dormancy_pool(0.5, method='exponential', rho=2, **kw), lambda ml, isl: isl.dispersal_among_patches_from_offspring_pool_and_dormancy_pool(0.5, 'exponential', False, rho=2)),
+                  ('dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool', lambda ml, isl, kw: isl.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(0.5, 'uniform', False)),
+                  ('dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool', lambda ml, isl, kw: isl.dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(0.5, 'uniform', False)),
+                  ('meta_dispersal_within_patch_from_offspring_to_immigrant_pool', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_to_immigrant_pool(0.5, False)),
+                  ('meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(0.5, False)),
+                  ('meta_dispersal_within_patch_from_offspring_and_dormancy_pool', lambda ml, isl, kw: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_pool(0.5, **kw), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_pool(0.5, False)),
+                  ('meta_local_germinate_from_offspring_and_dormancy_pool', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_and_dormancy_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_and_dormancy_pool(False)),
+                  ('meta_local_germinate_from_offspring_and_immigrant_pool', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_and_immigrant_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_and_immigrant_pool(False)),
+                  ('meta_local_germinate_from_offspring_immigrant_and_dormancy_pool', lambda ml, isl, kw: isl.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(**kw), lambda ml, isl: isl.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(False))]
+    n3, copies = 0, {}
+    for seed in range(6):
+        for n_p in ((3, 1) if seed < 2 else (3,)):                                       # 1-patch islands: the among-patch paths return before any copy
+            for name, kw_call, pos_call in COPY_PATHS:
+                for form, call in (('positional', lambda ml, isl: pos_call(ml, isl)), ('keyword', lambda ml, isl: kw_call(ml, isl, {'is_remove': False}))):
+                    ml, isl = world(seed, n_patches=n_p)
+                    before, originals = places([ml, isl]), held([ml, isl])
+                    random.seed(seed); np.random.seed(seed)
+                    ret = call(ml, isl)
+                    after = places([ml, isl])
+                    tag = '%s (%s) seed=%d patches=%d' % (name, form, seed, n_p)
+                    assert all(x.is_alive for x in originals), tag + ': an original was recycled'
+                    assert all(after.get(k) == v for k, v in before.items()), tag + ': an original moved'
+                    check_world([ml, isl], FS, tag)
+                    copies[(name, form)] = copies.get((name, form), 0) + sum(k not in before for k in after)
+                    teardown([ml, isl], FS)
                     n3 += 1
-            check_world([ml, isl], FS, 'R2 seed=%d' % seed)
-            teardown([ml, isl], FS)
-    assert all(len(v) == 1 for v in layer_seen.values()), layer_seen
-    assert all(next(iter(v))[0] == ('copy_from' if next(iter(v))[1] == 'meta' else 'makeClone') for v in layer_seen.values()), layer_seen
-    out['R2'] = {'calls': n3, 'paths': {k: sorted(v)[0] for k, v in layer_seen.items()}}
-    print('3 R2: %d guarded calls (11 paths x positional + keyword, 3- and 1-patch islands); NotImplementedError before any change: state digest, random + np.random state, minted / recycled, Nemo currentID all unchanged' % n3)
+    assert all(copies[(n, form)] > 0 for n, _, _ in COPY_PATHS for form in ('positional', 'keyword')), copies
+    copies = {'%s (%s)' % k: v for k, v in copies.items()}
+    out['R2'] = {'cases': n3, 'copies': copies}
+    print('3 R2: %d cases (11 paths x positional / keyword, 3- and 1-patch islands): every original stays alive in its microsite / pool, only copies arrive (%d copies)' % (n3, sum(copies.values())))
 
     # ================================================================ 4. R4: marker paths accept is_remove False and True
     r4 = {'within True': 0, 'within False': 0, 'among True': 0, 'among False': 0, 'birth True': 0, 'birth False': 0}
@@ -307,7 +311,7 @@ def bookkeeping_main():
     def tagged(f): return (ast.get_docstring(f) or '').startswith('NemoBackend')
     P_T = {n for n, f in C.class_functions(open(os.path.join(REPO, 'metaibm', 'patch.py')).read(), 'patch').items() if tagged(f)}
     H_T = {n for n, f in C.class_functions(open(os.path.join(REPO, 'metaibm', 'habitat.py')).read(), 'habitat').items() if tagged(f)}
-    NEMO_CALLS = {'recycle', 'make_founder', 'make_offspring'}
+    NEMO_CALLS = {'recycle', 'make_founder', 'make_offspring', 'make_clone', 'make_copy'}                 # make_clone / make_copy: ba3638b
     calls = {n: {c.func.attr for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)} for n, f in FN.items()}
     self_calls = {n: {c.func.attr for c in ast.walk(f) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and ast.unparse(c.func.value) == 'self'} for n, f in FN.items()}
     expect = {n for n in FN if calls[n] & (NEMO_CALLS | P_T | H_T)}
@@ -329,7 +333,7 @@ def bookkeeping_main():
     if bad_doc:                                                                                   # documentation only, no runtime effect: reported, not failed
         finding('info', ', '.join(sorted(bad_doc)), 'docstring rule (untagged new functions: one-line docstring) not met; documentation only, no runtime effect.',
                 evidence=bad_doc, fix="add a one-line docstring, e.g. ''' empty <pool> in every patch (markers are tuples: nothing to recycle) '''")
-    print('7 R6: %d NemoBackend-tagged functions == exactly those calling recycle / make_founder / make_offspring or a tagged patch / habitat method (or a tagged metacommunity wrapper); '
+    print('7 R6: %d NemoBackend-tagged functions == exactly those calling recycle / make_founder / make_offspring / make_clone / make_copy or a tagged patch / habitat method (or a tagged metacommunity wrapper); '
           '%d untagged functions keep the original docstring, %d new untagged ones are one-line' % (len(actual), sum(v == 'kept' for v in doc_rule.values()), sum(v == 'one-line' for v in doc_rule.values())))
 
     # ================================================================ 8. patch_num < 2 log strings
@@ -351,7 +355,7 @@ def bookkeeping_main():
     import tempfile
     HELPERS = ['get_data', '__str__', 'get_meta_individual_num', 'get_meta_empty_sites_ls', 'show_meta_empty_sites_num', 'get_meta_pairwise_empty_sites_ls', 'meta_get_occupied_location_ls',
                'get_meta_pairwise_occupied_sites_ls', 'meta_offspring_pool_individual_num', 'meta_immigrant_pool_individual_num', 'meta_dormancy_pool_individual_num',
-               'meta_offspring_marker_pool_marker_num', 'meta_immigrant_marker_pool_marker_num', 'matrix_around', 'dispersal_kernel_strength', 'calculate_dispersal_kernel_strength_matrix',
+               'meta_offspring_marker_pool_marker_num', 'meta_immigrant_marker_pool_marker_num', 'dispersal_kernel_strength', 'calculate_dispersal_kernel_strength_matrix',   # matrix_around: 140acc4 changed the rounding on purpose, both sides use the current one
                'normalized_calculate_dispersal_kernel_strength_matrix', 'get_disp_among_rate_matrix', 'get_offspring_marker_pool_num_matrix', 'get_offspring_pool_num_matrix',
                'get_dormance_pool_num_matrix', 'get_patch_empty_sites_num_matrix', 'get_emigrants_matrix', 'get_immigrants_matrix', 'get_dispersal_among_num_matrix',
                'get_meta_microsites_optimum_sp_id_val', 'get_meta_microsite_environment_values', 'get_meta_microsites_individuals_sp_id_values', 'get_meta_microsites_individuals_phenotype_values',
@@ -874,7 +878,11 @@ def probe(i):
         for _ in range(2): m.meta_dead_selection(0.0, 5.0, 'niche_gaussian')
         m.meta_dead_selection(0.0, 0.3, 'niche_gaussian')                    # empties + both asexual parents (fit) and sexual parents (unfit) for the mix paths
     name, fn = ASEX_MIX[i]
-    try: r = fn(ml, isl); res = 'returned %r' % (r.strip()[:60],)
+    try:
+        r = fn(ml, isl)
+        check_world([ml, isl], list(F.values()), name)
+        teardown([ml, isl], list(F.values()))
+        res = 'returned %r; invariants hold, factories balanced' % (r.strip()[:60],)
     except Exception as e: res = '%s: %s' % (type(e).__name__, str(e)[:70])
     return [name, res]
 
@@ -886,28 +894,27 @@ def section_probes():
     probes = [p if isinstance(p, list) else [ASEX_MIX[i][0], 'process died: %s' % p.get('error', '')[:80]] for i, p in enumerate(probes)]
     out['asex_mix'] = probes
     for n, r in probes:
-        if 'calculation' not in n: assert r.startswith(('TypeError', 'NotImplementedError')), (n, r)
-    finding('known', ', '.join(n for n, _ in probes), 'asex / mix meta functions are not migrated: ' + '; '.join('%s -> %s' % (n, r.split(':')[0] if not r.startswith('returned') else 'returns (markers only, no individual)') for n, r in probes) + ' (TypeError = copy.deepcopy of a SwigPyObject in the habitat layer).')
+        assert r.startswith('returned') and r.endswith('invariants hold, factories balanced'), (n, r)
+    finding('info', ', '.join(n for n, _ in probes), 'asex / mix meta functions run on Nemo individuals (migrated in ba3638b): ' + '; '.join('%s -> %s' % (n, r.split(';')[0]) for n, r in probes))
     print('5.1 asex / mix probes:', ['%s: %s' % (n, r.split(':')[0] if not r.startswith('returned') else 'returned') for n, r in probes])
-    # asexual / mix markers in germinate-and-birth: NotImplementedError inside the branch, earlier markers may already be born
+    # asexual / mix markers in germinate-and-birth: born with make_clone / make_offspring (ba3638b)
     seed_all(4); F = species(4); fs = list(F.values())
     part = {}
     for mode in ('asexual', 'mix_asexual', 'mix_sexual'):
-        part[mode] = {'raised': 0, 'born_before_raise': 0, 'seeds_with_partial_births': 0}
+        part[mode] = {'runs': 0, 'born': 0, 'errors': {}}
         for s in range(20):
             seed_all(700 + s); isl = make_islands(2, 2, L=4, K=0, gidx0=100); isl.meta_initialize(F, TABLE)
             isl.meta_dead_selection(0.4, 0.5, 'niche_gaussian'); isl.meta_sex_reproduce_calculation_with_offspring_marker_pool(1.0)
             h = all_habs(isl)[0]; h.immigrant_marker_pool.append(('p1', 'h0', mode))
             n0 = indi_n(isl)
-            try: isl.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool(); raised = False
-            except NotImplementedError: raised = True
-            b = indi_n(isl) - n0
-            if raised: part[mode]['raised'] += 1; part[mode]['born_before_raise'] += b; part[mode]['seeds_with_partial_births'] += b > 0
-            check_world(isl, fs, 'partial %s' % mode); teardown(isl, fs)
-        assert part[mode]['raised'] > 0 and part[mode]['seeds_with_partial_births'] > 0, part
+            try: isl.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool()
+            except Exception as e: part[mode]['errors'][type(e).__name__] = part[mode]['errors'].get(type(e).__name__, 0) + 1
+            part[mode]['runs'] += 1; part[mode]['born'] += indi_n(isl) - n0
+            check_world(isl, fs, 'marker birth %s' % mode); teardown(isl, fs)
+        assert 'NotImplementedError' not in part[mode]['errors'] and part[mode]['born'] > 0, part
     out['marker_birth_partial'] = part
-    finding('info', 'meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool', 'asexual / mix_asexual / mix_sexual markers raise NotImplementedError inside the reproduce_mode branch (TODO(makeClone) / TODO(mixed)), after earlier markers of the same call were already born (partial state by design); bookkeeping stays consistent.',
-            evidence='; '.join('%s: raised in %d/20 seeds (the marker is not always reached: fewer empty sites than markers), %d births before the raise' % (k, v['raised'], v['born_before_raise']) for k, v in part.items()))
+    finding('info', 'meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool', 'asexual / mix_asexual / mix_sexual markers are born with make_clone / make_offspring (ba3638b)',
+            evidence='; '.join('%s: %d births in %d runs, errors %s' % (k, v['born'], v['runs'], v['errors']) for k, v in part.items()))
     print('5.2 asexual / mix markers in germinate-and-birth:', part)
     # extension: offspring network dispersal samples without removal -> two owners (KNOWN, demonstrated, does not fail the suite)
     seed_all(5); np.random.seed(5); isl = make_islands(3, 2, L=4, K=0, gidx0=100); isl.meta_initialize(F, TABLE)
@@ -983,7 +990,8 @@ CHAIN_STEPS = 200
 # ================================================================ long runs
 def long_run(cfg, seed, steps=CHAIN_STEPS):
     seed_all(seed); F = species(10 * seed); fs = list(F.values())
-    np.random.seed(seed); ml = make_mainland(); isl = make_islands(4, 2, L=6, K=10 if cfg == 'pool+dormancy' else 0, gidx0=100)
+    env_var = (0.025 ** 2, 0.025 ** 2)                                 # environment sd 0.025, as before 7fa64f6: with sd sqrt(0.025) the islands of some seeds die out
+    np.random.seed(seed); ml = make_mainland(var=env_var); isl = make_islands(4, 2, L=6, K=10 if cfg == 'pool+dormancy' else 0, gidx0=100, var=env_var)
     world = [ml, isl]
     ml.meta_initialize(F, TABLE); isl.meta_initialize(F, TABLE)
     check_world(world, fs, 'init')
@@ -1021,7 +1029,19 @@ def long_run(cfg, seed, steps=CHAIN_STEPS):
 
 
 # ================================================================ fuzz
-GUARDED = [lambda ml, isl: isl.meta_colonize_from_propagules_rains(ml, 1.8, False), lambda ml, isl: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 1.8, is_remove=False),
+def places(metas):
+    ''' id(individual) -> (id(habitat), 'site', i, j) or (id(habitat), pool name), for every individual held in metas '''
+    out = {}
+    for h in all_habs(metas):
+        for i, row in enumerate(h.set['microsite_individuals']):
+            for j, x in enumerate(row):
+                if x is not None: out[id(x)] = (id(h), 'site', i, j)
+        for q in POOLS:
+            for x in getattr(h, q): out[id(x)] = (id(h), q)
+    return out
+
+
+IS_REMOVE_FALSE = [lambda ml, isl: isl.meta_colonize_from_propagules_rains(ml, 1.8, False), lambda ml, isl: isl.pairwise_sexual_colonization_from_prpagules_rains(ml, 1.8, is_remove=False),
            lambda ml, isl: isl.dispersal_among_patches_from_offspring_pool_and_dormancy_pool(0.5, is_remove=False), lambda ml, isl: isl.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(0.5, is_remove=False),
            lambda ml, isl: isl.dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(0.5, is_remove=False),
            lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_to_immigrant_pool(0.5, False), lambda ml, isl: isl.meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(0.5, False),
@@ -1073,11 +1093,15 @@ def fuzz(n_runs=30, n_ops=110):
                 if stale: allowed['germinate-and-birth: stale marker'] = allowed.get('germinate-and-birth: stale marker', 0) + 1; return 'allowed ValueError'
                 raise
 
-        def guard():
-            snap = full_snapshot(world, fs)
-            try: rng.choice(GUARDED)(ml, isl); raise AssertionError('is_remove=False accepted')
-            except NotImplementedError: pass
-            assert same_snapshot(snap, full_snapshot(world, fs)), 'guard changed state'
+        def copy_call():
+            before, originals = places(world), held(world)
+            i = rng.randrange(len(IS_REMOVE_FALSE))
+            try: IS_REMOVE_FALSE[i](ml, isl)
+            except ValueError:                                                       # the two colonizations (rain 1.8): more propagules than mainland residents / pairs -- as colonize() above
+                if i > 1 or int(1.8 / 2 if i == 1 else 1.8) + 1 <= (_pairs(ml) if i == 1 else len(ml.meta_get_occupied_location_ls())): raise
+                allowed['copy colonize: rain > mainland population'] = allowed.get('copy colonize: rain > mainland population', 0) + 1
+            after = places(world)
+            assert all(x.is_alive for x in originals) and all(after.get(k) == v for k, v in before.items()), 'is_remove=False recycled / moved an original'
 
         def getters():
             assert isl.get_meta_individual_num() == indi_n(isl) and isl.show_meta_empty_sites_num() == sum(len(h.empty_site_pos_ls) for h in all_habs(isl))
@@ -1117,7 +1141,7 @@ def fuzz(n_runs=30, n_ops=110):
                'clear_O+I': isl.meta_clear_up_offspring_and_immigrant_pool, 'clear_OM+IM': isl.meta_clear_up_offspring_marker_and_immigrant_marker_pool,
                'initialize': lambda: isl.meta_initialize(F, TABLE, rng.choice(('sexual', 'asexual'))),
                'ml_initialize': lambda: ml.meta_initialize(F, TABLE, rng.choice(('sexual', 'sexual', 'asexual'))),
-               'guard is_remove=False': guard, 'getters': getters}
+               'copy is_remove=False': copy_call, 'getters': getters}
         names = list(OPS)
         for step in range(n_ops):
             op = rng.choice(names)
@@ -1174,7 +1198,7 @@ def chain_cli():
 TESTS = [('bookkeeping', 'R1 is_remove defaults, R3 else branches, R2 is_remove=False guards (state + both RNGs + counters + currentID), R4 marker modes, clear-ups, meta_initialize, R6 tag audit + docstring rule, patch_num < 2 logs, unchanged helpers'),
          ('nemo', 'one fresh process per section: equivalence with the original bodies (one worker process per function and variant) / colonization statistics / Nemo level / edges / probes'),
          ('chain', 'long runs (3 schedules x 3 seeds x 200 steps, invariants after every call, RSS, C++ addresses, teardown) + fuzz (>= 3000 random operations)')]
-FILES = ['metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', 'extension/global_habitat_network.py']
+FILES = ['metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', 'metaibm/metacommunity_global_habitat_network.py']
 RA_NOISE = ('setting random seed from input value', 'outputs: ', 'the microsite in the habitat is occupied.', 'the microsite in the habitat is empty.')
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', MPLBACKEND='Agg')
 BASE = [None]
@@ -1325,8 +1349,8 @@ def section_bookkeeping(bk):
     if not bk: return ['(no results)']
     r2, r4, cu, mi, r6 = bk.get('R2', {}), bk.get('R4', {}), bk.get('clear_ups', {}), bk.get('meta_initialize', {}), bk.get('R6', {})
     rows = [('R1 every is_remove default True', 'PASS', '%d functions (original defaults: False)' % bk.get('R1', {}).get('functions', 0)),
-            ('R3 guard first; unreachable else == `pass  # ... TODO(copy_from)`', 'PASS', '5 guarded meta functions, %d else branches' % sum(len(v['is_remove_branches']) for v in bk.get('R3', {}).values() if v['guard_first'])),
-            ('R2 is_remove=False -> NotImplementedError before any RNG use / state change', 'PASS', '%d calls over 11 paths (3- and 1-patch islands); raised in: %s' % (r2.get('calls', 0), ', '.join(sorted({'%s layer' % v[1] for v in r2.get('paths', {}).values()})))),
+            ('R3 no is_remove guard / unreachable else left; the 5 meta copy paths call make_copy()', 'PASS', '%d functions take is_remove, %d pass it to the patch layer' % (len(bk.get('R3', {})), sum(1 for v in bk.get('R3', {}).values() if v['passes_is_remove_to']))),
+            ('R2 is_remove=False (positional and keyword) -> originals stay alive where they were, only copies arrive', 'PASS', '%d cases over 11 paths (3- and 1-patch islands); copies: %s' % (r2.get('cases', 0), r2.get('copies', {}))),
             ('R4 marker paths with is_remove False and True', 'PASS', '%s, %d births' % ({k: v for k, v in r4.items() if k != 'births'}, r4.get('births', 0))),
             ('clear-ups: 6 split + 2 wrappers, int returns, dormancy kept by O+I wrapper', 'PASS', '%d cases' % cu.get('cases', 0)),
             ('meta_initialize fills every site with the right species, homepatch, re-init', 'PASS', '90 founders; bad inputs (info): %s' % {k: v['error'] for k, v in mi.get('bad_inputs', {}).items()}),
@@ -1473,7 +1497,7 @@ def ra_main():
     L += ['', '## Method coverage%s' % ('' if not missing else ' -- **not exercised: %s**' % missing), '',
           '`vs original` compares each method with `%s:metaibm/metacommunity.py` (AST + source text). `scripts` = test files of this suite that name the method (common = the shared schedules).' % orig_commit, '']
     L += table(('method', 'vs original', 'tag', 'scope', 'scripts'), [('`%s`' % r[0],) + r[1:] for r in rows])
-    L += ['', 'Installed by `extension/global_habitat_network.py` (not part of the class body, not migrated): the marker network dispersal runs in test_chain (marker schedule, odd steps) and the fuzz; the offspring network dispersal is probed only (two owners, KNOWN).']
+    L += ['', 'Inherited from the mixin `metaibm/metacommunity_global_habitat_network.py` (not part of the class body; tested in test/nemoback-extension): the marker network dispersal runs in test_chain (marker schedule, odd steps) and the fuzz; the offspring network dispersal is probed only (two owners, KNOWN).']
     L += ['', '## Repository state', '', '```', git('status', '--short'), git('diff', '--stat'), '```']
     open(os.path.join(HERE, 'TEST_REPORT.md'), 'w').write('\n'.join(L) + '\n')
     total = time.time() - T0

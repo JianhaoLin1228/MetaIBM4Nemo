@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 from test_disp_sampling import Ctx, PROJECT_ROOT, run_child, add_child, parent_report, print_header
 
 GROUPS = ('regression_head', 'cost_none', 'bookkeeping', 'full_sim')
-CHANGED_FILES = ('metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', 'extension/global_habitat_network.py')
+CHANGED_FILES = ('metaibm/habitat.py', 'metaibm/patch.py', 'metaibm/metacommunity.py', 'metaibm/metacommunity_global_habitat_network.py')
 LIFECYCLE_SEED, LIFECYCLE_STEPS = 1, 16
 CONFIGS = (                                                                       # (label, dispersal kwargs) for every life cycle
     ('scheme 1 (default)', {}),
@@ -123,9 +123,9 @@ def child_full_sim(c, extra):
 
 ##****************************** parent side ******************************
 def head_copy():
-    ''' metaibm/ + extension/ of the working tree with HEAD's 4 changed files, in a temp dir '''
+    ''' metaibm/ of the working tree with HEAD's 4 changed files, in a temp dir '''
     copy_dir = Path(tempfile.mkdtemp(prefix='disp_head_'))
-    for pkg in ('metaibm', 'extension'): shutil.copytree(PROJECT_ROOT / pkg, copy_dir / pkg, ignore=shutil.ignore_patterns('__pycache__'))
+    for pkg in ('metaibm',): shutil.copytree(PROJECT_ROOT / pkg, copy_dir / pkg, ignore=shutil.ignore_patterns('__pycache__'))
     for rel in CHANGED_FILES:
         head_text = subprocess.run(['git', 'show', 'HEAD:' + rel], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True).stdout
         (copy_dir / rel).write_text(head_text)

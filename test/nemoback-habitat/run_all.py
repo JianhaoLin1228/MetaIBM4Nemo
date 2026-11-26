@@ -33,7 +33,9 @@ def coverage():
     orig = {n.name: ast.dump(n) for n in ast.walk(ast.parse(git('show', ORIGINAL_COMMIT + ':metaibm/habitat.py'))) if isinstance(n, ast.FunctionDef)}
     texts = [open(p).read() for p in glob.glob(os.path.join(HERE, '*.py')) if not p.endswith('run_all.py')]
     via = {'__init__': 'constructor', '__str__': 'str(hab)', '_empty_microsite_grid': '__init__', 'get_microsite_env_val_ls': 'dead selection',
-           'survival_rate': 'dead selection', 'hab_sexual_pairwise_parents_ls': '..._num()', '_recycle_dropped': 'dormancy processes', '_germinate_from_pools': 'the 3 germination wrappers'}
+           'survival_rate': 'dead selection', 'hab_sexual_pairwise_parents_ls': '..._num()', '_recycle_dropped': 'dormancy processes', '_germinate_from_pools': 'the 3 germination wrappers',
+           'hab_sample_emigrants': 'test/nemoback-traits/disp-trait (test_disp_sampling.py units / exact)', '_hab_sample_by_number': 'hab_sample_emigrants (scheme 2)',
+           '_hab_sample_by_rate': 'hab_sample_emigrants (schemes 3 / 4)'}
     rows, missing = [], []
     for n in cls.body:
         if not isinstance(n, ast.FunctionDef): continue
@@ -112,7 +114,7 @@ def main():
     L += ['', '## Findings / known behaviour (%d)' % len(fl), '', '| severity | finding |', '|---|---|'] + ['| %s | %s |' % (s, t.replace('|', '/')) for s, n, t in sorted(fl, key=lambda x: order.get(x[0], 9))]
     L += ['', '## Method coverage%s' % ('' if not missing else ' -- **not exercised: %s**' % missing), '', '| method | vs original | scope | scripts | reached via |', '|---|---|---|---|---|']
     L += ['| `%s` | %s | %s | %d | %s |' % r for r in rows]
-    L += ['', '## Repository state', '', '```', git('status', '--short'), git('diff', '--stat', 'metaibm/', 'extension/'), '```']
+    L += ['', '## Repository state', '', '```', git('status', '--short'), git('diff', '--stat', 'metaibm/'), '```']
     open(os.path.join(HERE, 'TEST_REPORT.md'), 'w').write('\n'.join(L) + '\n')
     print('coverage: %s' % ('all in-scope methods exercised' if not missing else 'MISSING %s' % missing))
     print('report:', os.path.join(HERE, 'TEST_REPORT.md'))

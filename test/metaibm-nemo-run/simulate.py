@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """ Full sexual simulations of the experiments/*.py interfaces on the NemoBackend core (metacommunity -> patch -> habitat -> indfactory -> individual).
-Nothing in metaibm/, extension/ or experiments/ is edited: each experiment's landscape generator and time loop is copied here with only these interface changes:
+Nothing in metaibm/ or experiments/ is edited: each experiment's landscape generator and time loop is copied here with only these interface changes:
   * reproduce_mode='sexual' runs the migrated sexual functions (meta_mainland_sexual_birth_mutate_germinate, meta_sex_reproduce_calculation_with_offspring_marker_pool;
     asex / mix are not migrated); meta_initialize(indfactories, species_2_phenotype_ls, reproduce_mode) with one Nemo indfactory per species
     (traits_num quanti traits, geno_len loci PER TRAIT: Nemo quanti_loci = geno_len x traits_num)
@@ -660,7 +660,7 @@ JOBS = [
     ('grfe-p16', ['grfe', '--patch-num', '16'], 'experiments/model-sloss-GRFE.py: landscape from the CSV layouts, 16 patches x 64 habitats 10x10, among-patch marker dispersal (rho=0.2)'),
     ('disturbance-p16', ['disturbance'], 'sloss-p16 landscape, patch_dist_rate 0.01, 300 steps, every disturbance checked')]
 RUNS = [(n, a, i) for n, a, i in JOBS if a[0] != 'disturbance']
-FILES = ['metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', 'extension/global_habitat_network.py']
+FILES = ['metaibm/metacommunity.py', 'metaibm/patch.py', 'metaibm/habitat.py', 'metaibm/indfactory.py', 'metaibm/individual.py', 'metaibm/metacommunity_global_habitat_network.py']
 
 
 def launch(names, steps, save_every, check_every, max_procs):
@@ -689,7 +689,7 @@ def report():
     L = ['# MetaIBM-Nemo full simulations (sexual, experiments/*.py interfaces)', '', 'Generated %s by `test/metaibm-nemo-run/simulate.py report`.' % datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), '',
          '- python `%s`, numpy `%s`, `%s`; HEAD `%s` (`%s`), branch `%s`' % (sys.version.split()[0], __import__('numpy').__version__, platform.platform(), git('rev-parse', '--short', 'HEAD'), git('log', '-1', '--format=%s'), git('rev-parse', '--abbrev-ref', 'HEAD')), '']
     L += table(('file', 'md5', 'state'), [('`%s`' % f, '`%s`' % md5(f), 'modified (working tree)' if git('status', '--short', '--', f) else 'committed') for f in FILES])
-    L += ['', 'Nothing in metaibm/, extension/ or experiments/ was edited: simulate.py copies each experiment\'s landscape generator and time loop, with only these interface changes: '
+    L += ['', 'Nothing in metaibm/ or experiments/ was edited: simulate.py copies each experiment\'s landscape generator and time loop, with only these interface changes: '
           'sexual functions instead of the (not migrated) mix / asex ones, `meta_initialize(indfactories, species_2_phenotype_ls, reproduce_mode)` with one Nemo indfactory per species, '
           'a distinct `global_index` per habitat, CSV rows every `--save-every` steps (the experiments write every step: ~1 GB per run at 102400 sites), invariant checks every 100 steps, teardown at the end. '
           'The global-habitat-network dispersal is not tested for now (GRFE uses the experiment\'s commented patch-level alternative).', '']

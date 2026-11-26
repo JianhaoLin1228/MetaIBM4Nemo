@@ -38,9 +38,14 @@ def main():
     dorm = list(hab.dormancy_pool)
     step('habitat_disturbance_process', hab.habitat_disturbance_process)
     assert hab.indi_num == 0 and len(hab.dormancy_pool) == len(dorm) and all(a is b for a, b in zip(hab.dormancy_pool, dorm))
-    CURRENT[0] = 'germinate(is_remove=False)'
-    try: hab.hab_local_germinate_from_offspring_and_immigrant_pool(is_remove=False); raise AssertionError('no NotImplementedError')
-    except NotImplementedError: pass
+    pools_before = {p: list(getattr(hab, p)) for p in ('offspring_pool', 'dormancy_pool')}
+    pool_members = [x for ls in pools_before.values() for x in ls]
+    assert pool_members, 'nothing left in offspring / dormancy pool to germinate'
+    n = step('hab_local_germinate_from_offspring_and_dormancy_pool(is_remove=False)', lambda: hab.hab_local_germinate_from_offspring_and_dormancy_pool(is_remove=False))
+    residents = [x for row in hab.set['microsite_individuals'] for x in row if x is not None]
+    assert all(getattr(hab, p) == pools_before[p] for p in pools_before), 'is_remove=False: an original left its pool'
+    assert n == len(residents) == min(hab.size, len(pool_members)), (n, len(residents), len(pool_members))
+    assert not any(x is y for x in residents for y in pool_members), 'is_remove=False: an original germinated instead of a copy'
     step('teardown (recycle_everything)', lambda: recycle_everything(hab))
     assert sp.minted_num == sp.recycled_num
     sp.purge_recycling_pool()

@@ -1,6 +1,6 @@
 import os, sys, tempfile
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))   # test/nemo-indfactory/ -> repo root
-sys.path.insert(0, REPO)                      # metaibm + extension packages; pynemo comes from the conda env
+sys.path.insert(0, REPO)                      # metaibm package; pynemo comes from the conda env
 from pynemo.params import SimParameters
 from metaibm.indfactory import indfactory
 

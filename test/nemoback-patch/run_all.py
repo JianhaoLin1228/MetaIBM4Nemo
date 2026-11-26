@@ -67,6 +67,10 @@ def _strip_doc(fn):
     return ast.dump(fn)
 
 
+DISP_TRAIT_COVERED = {'patch_sample_emigrants': 'test/nemoback-traits/disp-trait (test_disp_sampling.py units / exact)',            # use_disp_trait=True sampling: needs fdisp / mdisp
+                      '_patch_sample_by_number': 'patch_sample_emigrants (scheme 2)', '_patch_sample_by_rate': 'patch_sample_emigrants (schemes 3 / 4)'}
+
+
 def coverage(orig_commit, chain):
     src = open(os.path.join(REPO, 'metaibm', 'patch.py')).read(); osrc = git('show', orig_commit + ':metaibm/patch.py')
     cls = [n for n in ast.parse(src).body if isinstance(n, ast.ClassDef) and n.name == 'patch'][0]
@@ -90,8 +94,9 @@ def coverage(orig_commit, chain):
         via = internal.get(m, [])
         via_s = ('%d patch methods, e.g. %s' % (len(via), ', '.join(sorted(via)[:2]))) if len(via) > 2 else ', '.join(sorted(via))
         if m == '__init__': via_s = 'constructor'
+        if m in DISP_TRAIT_COVERED: via_s = DISP_TRAIT_COVERED[m]
         rows.append((m, status, scope, ', '.join(h.replace('.py', '') for h in hits) or '-', via_s))
-        if scope == 'in scope' and not hits and not via and m != '__init__': missing.append(m)
+        if scope == 'in scope' and not hits and not via and m != '__init__' and m not in DISP_TRAIT_COVERED: missing.append(m)
     for m in orig:
         if m not in {n.name for n in cur}: rows.append((m, 'removed', 'in scope', '-', 'replaced by the six patch_clear_up_* (callers: metacommunity.py, next round)'))
     return rows, missing

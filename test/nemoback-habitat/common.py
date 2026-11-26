@@ -54,6 +54,11 @@ class fake_indi():
         if not self.is_alive: raise RuntimeError('read after recycle')
         return list(self.pheno)
 
+    def make_copy(self):
+        ''' like individual.make_copy(): a new object with the same content; the label gets a trailing \' '''
+        if not self.is_alive: raise RuntimeError('copy after recycle')
+        return fake_indi(self.label + "'", self.species_id, self.gender, self.pheno)
+
     def recycle(self):
         if not self.is_alive: raise RuntimeError('fake_indi %r recycled twice' % (self.label,))
         self.is_alive = False

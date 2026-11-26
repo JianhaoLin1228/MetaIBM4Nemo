@@ -43,14 +43,20 @@ for key, (meth, used) in GERM.items():
             assert not any(id(x) in sites for p in POOLS for x in getattr(new, p)), tag + ' held twice'
             check_invariants(new, None, tag)
             n_cases += 1
-    h = germ_hab(habitat, 1, 20, (4, 4, 4))
-    rs, ns, empty, pools = random.getstate(), np.random.get_state(), list(h.empty_site_pos_ls), {p: list(getattr(h, p)) for p in POOLS}
-    try: getattr(h, meth)(is_remove=False); raise AssertionError('is_remove=False accepted')
-    except NotImplementedError: pass
-    assert random.getstate() == rs and np.array_equal(np.random.get_state()[1], ns[1]) and h.empty_site_pos_ls == empty
-    assert all(getattr(h, p) == pools[p] for p in POOLS)
+    for seed in range(1, 6):                                       # is_remove=False: the same draws as is_remove=True, but a copy germinates and the original stays
+        h_move, h_copy = germ_hab(habitat, seed, 20, (4, 4, 4)), germ_hab(habitat, seed, 20, (4, 4, 4))
+        pools = {p: list(getattr(h_copy, p)) for p in POOLS}
+        random.seed(seed); n_move = getattr(h_move, meth)()
+        random.seed(seed); n_copy = getattr(h_copy, meth)(is_remove=False)
+        tag = '%s is_remove=False seed=%d' % (key, seed)
+        assert n_move == n_copy > 0, tag
+        assert all(getattr(h_copy, p) == pools[p] for p in POOLS), tag + ' an original left its pool'
+        assert [[None if x is None else x.rstrip("'") for x in row] for row in labels(h_copy)] == labels(h_move), tag + ' layout != is_remove=True'
+        new_sites = [x for x in microsite_individuals(h_copy) if x.label.endswith("'")]
+        assert len(new_sites) == n_copy and not any(x is y for x in new_sites for p in POOLS for y in pools[p]), tag + ' an original germinated'
+        check_invariants(h_copy, None, tag)
 out['germination_equivalence_cases'] = n_cases
-print('1 germination == original: %d cases; is_remove=False touches nothing' % n_cases)
+print('1 germination == original: %d cases; is_remove=False germinates copies at the is_remove=True sites, originals stay' % n_cases)
 
 # ================================================================ 2. dormancy
 A, B = 'hab_dormancy_process_from_offspring_pool_to_dormancy_pool', 'hab_dormancy_process_from_offspring_pool_and_immigrant_pool'

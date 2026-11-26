@@ -32,6 +32,7 @@ def _make_patch(patch_name, patch_index, patch_location, habitats):
             "hab_location": (x, y),
             "length": 1,
             "width": 1,
+            "global_index": 0,      # NemoBackend: the habitat's unique index (the registry records it since 53152d5)
         }
     """
     p = patch(patch_name, patch_index, patch_location)
@@ -47,6 +48,7 @@ def _make_patch(patch_name, patch_index, patch_location, habitats):
             length=h.get("length", 1),
             width=h.get("width", 1),
             dormancy_pool_max_size=h.get("dormancy_pool_max_size", 0),
+            global_index=h.get("global_index", 0),
         )
     return p
 
@@ -63,11 +65,11 @@ def meta_two_patches_one_hab_each():
 
     p1 = _make_patch(
         "patch1", 0, (0, 0),
-        [{"hab_name": "h0", "hab_index": 0, "hab_location": (0, 0), "length": 1, "width": 1}]
+        [{"hab_name": "h0", "hab_index": 0, "hab_location": (0, 0), "length": 1, "width": 1, "global_index": 0}]
     )
     p2 = _make_patch(
         "patch2", 1, (1, 0),
-        [{"hab_name": "h0", "hab_index": 0, "hab_location": (3, 4), "length": 1, "width": 1}]
+        [{"hab_name": "h0", "hab_index": 0, "hab_location": (3, 4), "length": 1, "width": 1, "global_index": 1}]
     )
 
     meta.add_patch("patch1", p1)
@@ -87,15 +89,15 @@ def meta_two_patches_two_habs_each():
     p1 = _make_patch(
         "patch1", 0, (0, 0),
         [
-            {"hab_name": "h0", "hab_index": 0, "hab_location": (0, 0), "length": 1, "width": 1},
-            {"hab_name": "h1", "hab_index": 1, "hab_location": (0, 1), "length": 1, "width": 1},
+            {"hab_name": "h0", "hab_index": 0, "hab_location": (0, 0), "length": 1, "width": 1, "global_index": 0},
+            {"hab_name": "h1", "hab_index": 1, "hab_location": (0, 1), "length": 1, "width": 1, "global_index": 1},
         ]
     )
     p2 = _make_patch(
         "patch2", 1, (1, 0),
         [
-            {"hab_name": "h0", "hab_index": 0, "hab_location": (3, 4), "length": 1, "width": 1},
-            {"hab_name": "h1", "hab_index": 1, "hab_location": (3, 5), "length": 1, "width": 1},
+            {"hab_name": "h0", "hab_index": 0, "hab_location": (3, 4), "length": 1, "width": 1, "global_index": 2},
+            {"hab_name": "h1", "hab_index": 1, "hab_location": (3, 5), "length": 1, "width": 1, "global_index": 3},
         ]
     )
 

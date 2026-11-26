@@ -8,6 +8,11 @@ import numpy as np
 from common import (habitat, fake_indi, make_species, make_hab, check_invariants, held_individuals, microsite_individuals, recycle_everything,
                     save, seed_all, finding, chi2_ok, rss_mb, HERE)
 
+def quant_alleles(indi, axis):
+    ''' quanti allele values of one axis: [[strand 0, strand 1], ...] one row per locus (individual.get_trait_alleles) '''
+    return indi.get_trait_alleles('quant', 'get_allele_value', trait_dim=axis).tolist()
+
+
 ASEX_MIX = [('hab_asex_reproduce_mutate_with_num', lambda h: h.hab_asex_reproduce_mutate_with_num(2)),
             ('hab_asex_reproduce_mutate_into_offspring_pool', lambda h: h.hab_asex_reproduce_mutate_into_offspring_pool(0.5)),
             ('hab_asexual_reprodece_germinate', lambda h: h.hab_asexual_reprodece_germinate(0.5)),
@@ -147,9 +152,9 @@ def section_reproduction():
             m, f = by_id[k.mother_id], by_id[k.father_id]
             assert k.nemo_indi_obj.getHome() == 5 and m.gender == 'female' and f.gender == 'male' and k.indfactory is m.indfactory
             for axis in range(2):
-                tab = k.genotype_table(axis)
+                tab = quant_alleles(k, axis)
                 err = max(err, abs(k.get_indi_phenotype_ls()[axis] - sum(a + b for a, b in tab)))
-                for (c0, c1), (m0_, m1), (f0, f1) in zip(tab, m.genotype_table(axis), f.genotype_table(axis)):
+                for (c0, c1), (m0_, m1), (f0, f1) in zip(tab, quant_alleles(m, axis), quant_alleles(f, axis)):
                     assert (c1 in (m0_, m1) and c0 in (f0, f1)) or (c0 in (m0_, m1) and c1 in (f0, f1)), 'allele not inherited'
             k.recycle()
     assert err < 1e-9
@@ -175,8 +180,8 @@ def section_reproduction():
     new = copies = 0
     for k in h.offspring_pool:
         for axis in range(2):
-            par = {a for row in by_id[k.mother_id].genotype_table(axis) + by_id[k.father_id].genotype_table(axis) for a in row}
-            for a, b in k.genotype_table(axis): copies += 2; new += (a not in par) + (b not in par)
+            par = {a for row in quant_alleles(by_id[k.mother_id], axis) + quant_alleles(by_id[k.father_id], axis) for a in row}
+            for a, b in quant_alleles(k, axis): copies += 2; new += (a not in par) + (b not in par)
     out['mutation_0.01_new_alleles'] = [new, copies]
     assert new > 0
     recycle_everything(h)
@@ -369,7 +374,7 @@ def section_memory():
     sp = make_species('sp1', 0.2, seed=51)
     ref = make_hab(L=5, global_index=9)                       # 25 individuals that stay untouched for the whole test
     ref.hab_initialize({'sp1': sp}, [[0.2, 0.2]])
-    state = lambda x: (x.gender, x.get_indi_phenotype_ls(), [x.genotype_table(a) for a in range(2)], x.nemo_indi_obj.getHome(), x.mother_id, x.father_id)
+    state = lambda x: (x.gender, x.get_indi_phenotype_ls(), [quant_alleles(x, a) for a in range(2)], x.nemo_indi_obj.getHome(), x.mother_id, x.father_id)
     snap = {x.individual_id: state(x) for x in microsite_individuals(ref)}
 
     churn = make_hab(L=20, K=60, global_index=4)

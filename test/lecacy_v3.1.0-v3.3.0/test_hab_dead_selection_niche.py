@@ -15,7 +15,7 @@ import numpy as np
 import bootstrap_metaibm as _bootstrap
 
 from metaibm.habitat import habitat
-from metaibm.individual import individual
+import legacy_nemo as L                 # NemoBackend: individuals come from a Nemo indfactory (v3: individual(traits_num=...))
 
 
 # -------------------------------------------------
@@ -38,22 +38,10 @@ def make_habitat(length=1, width=2, env_mean=0.0, env_var=0.0):
 
 def make_individual_with_mean(mean_value, gender="female"):
     """
-    Create an individual whose phenotype is centered around mean_value.
-    Using pheno_var_ls=[0.0] makes phenotype deterministic:
-        phenotype = mean + gauss(0, 0) = mean
+    Create an individual whose phenotype is exactly mean_value (v3: pheno_var_ls=[0.0];
+    NemoBackend: a founder whose two allele values sum to mean_value, Ve = 0).
     """
-    indi = individual(
-        species_id="sp1",
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        gender=gender,
-    )
-    indi.random_init_indi(
-        mean_pheno_val_ls=[mean_value],
-        pheno_var_ls=[0.0],
-        geno_len_ls=[10],
-    )
-    return indi
+    return L.make_legacy_individual("sp1", ["phenotype"], gender, [mean_value])
 
 
 def assert_species_category_has_no_position(h, pos):

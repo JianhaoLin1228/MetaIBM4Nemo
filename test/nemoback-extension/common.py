@@ -1,4 +1,4 @@
-# Shared helpers for test/nemoback-extension (extension/global_habitat_network.py, sexual). Every script runs in its own process (Nemo keeps process-wide static state).
+# Shared helpers for test/nemoback-extension (metaibm/metacommunity_global_habitat_network.py, formerly extension/global_habitat_network.py; sexual). Every script runs in its own process (Nemo keeps process-wide static state).
 # Reuses test/nemoback-metacommunity/common.py (loaded via importlib as `meta_common`; through it the patch and habitat suites' helpers).
 # Nothing in metaibm/ or extension/ is edited; original (pre-migration) bodies are compiled from git into a subclass of the CURRENT metacommunity.
 import os, sys, ast, json, random, hashlib, subprocess, importlib.util
@@ -9,7 +9,9 @@ os.environ.setdefault('MPLBACKEND', 'Agg')                      # metacommunity.
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 META_SUITE = os.path.join(REPO, 'test', 'nemoback-metacommunity')
-EXT_FILE = 'extension/global_habitat_network.py'
+EXT_FILE = 'metaibm/metacommunity_global_habitat_network.py'          # the mixin of metacommunity (moved out of extension/ in b17a947, mixin since 34be5e5)
+ORIGINAL_EXT_FILE = 'extension/global_habitat_network.py'              # its path in the v3 commit
+EXT_CLASS = 'metacommunity_global_habitat_network'
 META_FILE = 'metaibm/metacommunity.py'
 
 
@@ -25,7 +27,7 @@ patch_common, hab_common = meta_common.patch_common, meta_common.hab_common
 
 from metaibm.metacommunity import metacommunity                 # noqa: E402
 from metaibm.patch import patch                                 # noqa: E402
-import extension.global_habitat_network as ext                  # noqa: E402
+import metaibm.metacommunity_global_habitat_network as ext       # noqa: E402
 
 species, seed_all, check_world, teardown, digest, rng_digest = meta_common.species, meta_common.seed_all, meta_common.check_world, meta_common.teardown, meta_common.digest, meta_common.rng_digest
 rng_state, same_rng_state, full_snapshot, same_snapshot = meta_common.rng_state, meta_common.same_rng_state, meta_common.full_snapshot, meta_common.same_snapshot
@@ -41,8 +43,8 @@ def git(*a):
 
 
 # ------------------------------------------------------------------ originals from git
-ORIGINAL_EXT_COMMIT = git('log', '-1', '--format=%h', '--', EXT_FILE).strip()       # last commit that touched the extension (v3 version; 1356387 when written)
-ORIGINAL_META_COMMIT = git('rev-parse', '--short', 'HEAD').strip()                  # add_patch as committed (registry call + separate distance-matrix call)
+ORIGINAL_EXT_COMMIT = '1356387'                                                     # the v3 extension (pinned: 53152d5 / ba3638b / 4737fad / b17a947 / 34be5e5 touched the file later)
+ORIGINAL_META_COMMIT = 'fe5f2b0'                                                    # add_patch before the extension migration (v3 registry call + separate distance-matrix call; pinned)
 ORIGINAL_REGISTRY = 'global_habitat_id_idx_registry'
 
 
@@ -60,7 +62,16 @@ def _cut(src, node, indent=''):
 
 
 def current_ext_source(): return open(os.path.join(REPO, EXT_FILE)).read()
-def original_ext_source(): return git('show', '%s:%s' % (ORIGINAL_EXT_COMMIT, EXT_FILE))
+def original_ext_source(): return git('show', '%s:%s' % (ORIGINAL_EXT_COMMIT, ORIGINAL_EXT_FILE))
+
+
+def ext_functions(src):
+    ''' the extension's functions in src: the methods of the mixin class (current layout), else the module-level defs (v3 install layout) '''
+    is_mixin = any(isinstance(n, ast.ClassDef) and n.name == EXT_CLASS for n in ast.parse(src).body)
+    return _functions(src, EXT_CLASS if is_mixin else None)
+
+
+EXT_API = getattr(ext, EXT_CLASS, ext)                          # where the functions live at run time: the mixin class
 
 
 # ------------------------------------------------------------------ the {(patch_id, habitat_id): global_index} record: name read from the code (may be renamed)
@@ -69,7 +80,7 @@ GIDX_DICT_NAMES = ('global_habitat_id_2_index_dir', 'global_habitat_id_2_gidx_di
 
 def gidx_dict_name():
     ''' the one dict attribute that _init_global_habitat_network_fields creates (global_habitat_id_2_index_dir today, global_habitat_id_2_gidx_dir after a rename) '''
-    fn = _functions(current_ext_source())['_init_global_habitat_network_fields']
+    fn = ext_functions(current_ext_source())['_init_global_habitat_network_fields']
     names = [t.attr for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict) for t in n.targets if isinstance(t, ast.Attribute)]
     assert len(names) == 1, 'expected one dict field in _init_global_habitat_network_fields, found %s' % names
     return names[0]
@@ -84,7 +95,7 @@ def original_metacommunity(ext_names=(), meta_names=(), patches=None):
     ''' subclass of the CURRENT metacommunity whose ext_names (module-level functions of the extension) and meta_names (metacommunity methods) are the original
         bodies from git, compiled verbatim. patches = {name: [(old, new), ...]} text substitutions applied to a body before compiling (each must match exactly once). '''
     ext_src, meta_src = original_ext_source(), original_meta_source()
-    ext_fn, meta_fn = _functions(ext_src), _functions(meta_src, 'metacommunity')
+    ext_fn, meta_fn = ext_functions(ext_src), _functions(meta_src, 'metacommunity')
     parts = []
     for srcs, fns, names in ((ext_src, ext_fn, ext_names), (meta_src, meta_fn, meta_names)):
         for k in names:
@@ -95,7 +106,7 @@ def original_metacommunity(ext_names=(), meta_names=(), patches=None):
             parts.append(body)
     code = 'class original_metacommunity(metacommunity):\n' + '\n\n'.join(parts) + '\n'
     ns = {'metacommunity': metacommunity, 'patch': patch, 'random': random, 'np': np}
-    exec(compile(code, '<git %s:%s + %s:%s>' % (ORIGINAL_EXT_COMMIT, EXT_FILE, ORIGINAL_META_COMMIT, META_FILE), 'exec'), ns)
+    exec(compile(code, '<git %s:%s + %s:%s>' % (ORIGINAL_EXT_COMMIT, ORIGINAL_EXT_FILE, ORIGINAL_META_COMMIT, META_FILE), 'exec'), ns)
     cls = ns['original_metacommunity']
     if GIDX_DICT != 'global_habitat_id_2_index_dir':            # the v3 registry writes the v3 name; after a rename the current __init__ no longer creates it
         cls.global_habitat_id_2_index_dir = property(lambda self: self.__dict__.setdefault('_v3_global_habitat_id_2_index_dir', {}))
