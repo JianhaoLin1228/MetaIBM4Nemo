@@ -9,9 +9,9 @@ import random
 import re
 
 from .habitat import habitat
+from .patch_ntrl import patch_ntrl
 
-
-class patch():
+class patch(patch_ntrl):
     def __init__(self, patch_name, patch_index, location):
         self.name = patch_name
         self.index = patch_index

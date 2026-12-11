@@ -11,9 +11,10 @@ import pandas as pd
 import seaborn as sns
 
 from .patch import patch
+from .metacommunity_ntrl import metacommunity_ntrl
 from .metacommunity_global_habitat_network import metacommunity_global_habitat_network
 
-class metacommunity(metacommunity_global_habitat_network):
+class metacommunity(metacommunity_ntrl, metacommunity_global_habitat_network):
     def __init__(self, metacommunity_name):
         self.set: dict[str, patch] = {}                     # {patch_name: patch}
         self.patch_num = 0

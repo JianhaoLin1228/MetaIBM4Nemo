@@ -9,7 +9,9 @@ import random
 import math
 import copy
 
-class habitat():
+from .habitat_ntrl import habitat_ntrl
+
+class habitat(habitat_ntrl):
     def __init__(self, hab_name, hab_index, hab_location, num_env_types, env_types_name, mean_env_ls, var_env_ls, length, width, dormancy_pool_max_size=0, global_index=0):
         '''
         int num_env_types is the number of environment types in the habitat.
