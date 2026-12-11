@@ -17,7 +17,7 @@ import traceback
 import bootstrap_metaibm as _bootstrap  # same import style as experiments/model.py
 
 from metaibm.habitat import habitat
-from metaibm.individual import individual
+import legacy_nemo as L                 # NemoBackend: individuals / indfactories from Nemo (v3: individual(traits_num=...), *_initialize(traits_num=...))
 from metaibm.patch import patch
 from metaibm.metacommunity import metacommunity
 
@@ -26,18 +26,7 @@ from metaibm.metacommunity import metacommunity
 # Helpers
 # ----------------------------
 def make_individual(species_id="sp1", gender="female"):
-    indi = individual(
-        species_id=species_id,
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        gender=gender,
-    )
-    indi.random_init_indi(
-        mean_pheno_val_ls=[0.2],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-    )
-    return indi
+    return L.make_legacy_individual(species_id, ["phenotype"], gender, [0.2])   # NemoBackend founder (v3: individual(traits_num=1) + random_init_indi)
 
 
 def make_habitat(length=2, width=3, mean=0.2, var=0.01):
@@ -127,12 +116,9 @@ def test_hab_initialize_fills_non_square_grid():
     h = make_habitat(length=2, width=3)
 
     h.hab_initialize(
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-        reproduce_mode="asexual",
+        indfactories=L.legacy_indfactories([[0.2]]),
         species_2_phenotype_ls=[[0.2]],
+        reproduce_mode="asexual",
     )
 
     assert_grid_shape(h)
@@ -149,12 +135,9 @@ def test_hab_dead_selection_neutral_uniform_runs_on_non_square_grid():
     h = make_habitat(length=2, width=3)
 
     h.hab_initialize(
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-        reproduce_mode="asexual",
+        indfactories=L.legacy_indfactories([[0.2]]),
         species_2_phenotype_ls=[[0.2]],
+        reproduce_mode="asexual",
     )
 
     dead_num = h.hab_dead_selection(
@@ -200,12 +183,9 @@ def test_patch_species_distribution_getter_runs_on_non_square_grid():
     p = make_patch_with_one_hab(length=2, width=3)
 
     p.patch_initialize(
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-        reproduce_mode="asexual",
+        indfactories=L.legacy_indfactories([[0.2]]),
         species_2_phenotype_ls=[[0.2]],
+        reproduce_mode="asexual",
     )
 
     values = p.get_patch_microsites_individals_sp_id_values()
@@ -216,12 +196,9 @@ def test_patch_phenotype_distribution_getter_runs_on_non_square_grid():
     p = make_patch_with_one_hab(length=2, width=3)
 
     p.patch_initialize(
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-        reproduce_mode="asexual",
+        indfactories=L.legacy_indfactories([[0.2]]),
         species_2_phenotype_ls=[[0.2]],
+        reproduce_mode="asexual",
     )
 
     values = p.get_patch_microsites_individals_phenotype_values("phenotype")
@@ -232,12 +209,9 @@ def test_metacommunity_species_distribution_getter_runs_on_non_square_grid():
     meta = make_meta_with_one_patch(length=2, width=3)
 
     meta.meta_initialize(
-        traits_num=1,
-        pheno_names_ls=["phenotype"],
-        pheno_var_ls=[0.01],
-        geno_len_ls=[10],
-        reproduce_mode="asexual",
+        indfactories=L.legacy_indfactories([[0.2]]),
         species_2_phenotype_ls=[[0.2]],
+        reproduce_mode="asexual",
     )
 
     values = meta.get_meta_microsites_individuals_sp_id_values()

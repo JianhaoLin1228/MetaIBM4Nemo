@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
 
 import bootstrap_metaibm as _bootstrap
+import legacy_nemo as L                 # NemoBackend species for the v3 meta_initialize arguments
 import metaibm
 from metaibm.individual import individual
 from metaibm.habitat import habitat
@@ -233,7 +234,7 @@ def main(rep, patch_num, is_same_heterogeneity, reproduce_mode, total_disp_among
                                                       num_env_types=environment_types_num, env_types_name=environment_types_name, var_env_ls=environment_variation_ls, hab_length=hab_length, hab_width=hab_width, dormancy_pool_max_size=dormancy_pool_max_size)
     write_in_logger_info += log_info
 
-    write_in_logger_info += mainland.meta_initialize(traits_num, pheno_names_ls, pheno_var_ls, geno_len_ls, reproduce_mode, species_2_phenotype_ls)
+    write_in_logger_info += mainland.meta_initialize(L.v3_indfactories(species_2_phenotype_ls, pheno_names_ls, pheno_var_ls, geno_len_ls, mutation_rate), species_2_phenotype_ls, reproduce_mode)   # NemoBackend (v3: traits_num, pheno_names_ls, pheno_var_ls, geno_len_ls, ...)
     write_logger(write_in_logger_info, is_logging, logger_file)
     
     ''' data saving and files controling '''
@@ -264,11 +265,11 @@ def main(rep, patch_num, is_same_heterogeneity, reproduce_mode, total_disp_among
         if reproduce_mode == 'asexual':
             ''' dead selection process in mainland and metacommunity '''
             write_in_logger_info += mainland.meta_dead_selection(base_dead_rate, fitness_wid, method='niche_gaussian')
-            write_in_logger_info += mainland.meta_mainland_asexual_birth_mutate_germinate(asexual_birth_rate, mutation_rate, pheno_var_ls)
+            write_in_logger_info += mainland.meta_mainland_asexual_birth_mutate_germinate(asexual_birth_rate)
             write_in_logger_info += meta_obj.meta_dead_selection(base_dead_rate, fitness_wid, method='niche_gaussian')
             ''' reproduction process '''
             write_in_logger_info += meta_obj.meta_asex_reproduce_calculation_into_offspring_marker_pool(asexual_birth_rate)
-            #meta_obj.meta_asex_reproduce_mutate_into_offspring_pool(asexual_birth_rate, mutation_rate, pheno_var_ls)
+            #meta_obj.meta_asex_reproduce_mutate_into_offspring_pool(asexual_birth_rate)
             ''' dispersal processes '''
             write_in_logger_info += meta_obj.meta_colonize_from_propagules_rains(mainland, propagules_rain_num)
             write_in_logger_info += meta_obj.meta_dispersal_within_patch_from_offspring_marker_to_immigrant_marker_pool(disp_within_rate)
@@ -277,7 +278,7 @@ def main(rep, patch_num, is_same_heterogeneity, reproduce_mode, total_disp_among
             write_in_logger_info += meta_obj.dispersal_among_patches_in_global_habitat_network_from_offspring_marker_pool_to_immigrant_marker_pool(total_disp_among_rate, method='exponential', rho=0.2)
             #meta_obj.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(total_disp_among_rate)
             ''' germination processes '''
-            write_in_logger_info += meta_obj.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool(mutation_rate, pheno_var_ls)
+            write_in_logger_info += meta_obj.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool()
             #meta_obj.meta_local_germinate_from_offspring_and_immigrant_pool()
             #meta_obj.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool()
             ''' dormancy process (not running) '''
@@ -291,11 +292,11 @@ def main(rep, patch_num, is_same_heterogeneity, reproduce_mode, total_disp_among
         elif reproduce_mode == 'sexual':
             ''' dead selection process in mainland and metacommunity '''
             write_in_logger_info += mainland.meta_dead_selection(base_dead_rate, fitness_wid, method='niche_gaussian')
-            write_in_logger_info += mainland.meta_mainland_mixed_birth_mutate_germinate(asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls)
+            write_in_logger_info += mainland.meta_mainland_mixed_birth_mutate_germinate(asexual_birth_rate, sexual_birth_rate)
             write_in_logger_info += meta_obj.meta_dead_selection(base_dead_rate, fitness_wid, method='niche_gaussian')
             ''' reproduction process '''
             write_in_logger_info += meta_obj.meta_mix_reproduce_calculation_with_offspring_marker_pool(asexual_birth_rate, sexual_birth_rate)
-            #meta_obj.meta_mix_reproduce_mutate_into_offspring_pool(asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls)
+            #meta_obj.meta_mix_reproduce_mutate_into_offspring_pool(asexual_birth_rate, sexual_birth_rate)
             ''' dispersal processes '''
             write_in_logger_info += meta_obj.pairwise_sexual_colonization_from_prpagules_rains(mainland, propagules_rain_num)
             write_in_logger_info += meta_obj.meta_dispersal_within_patch_from_offspring_marker_to_immigrant_marker_pool(disp_within_rate)
@@ -304,7 +305,7 @@ def main(rep, patch_num, is_same_heterogeneity, reproduce_mode, total_disp_among
             write_in_logger_info += meta_obj.dispersal_among_patches_in_global_habitat_network_from_offspring_marker_pool_to_immigrant_marker_pool(total_disp_among_rate, method='exponential', rho=0.2)
             #meta_obj.dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(total_disp_among_rate)
             ''' germination processes '''
-            write_in_logger_info += meta_obj.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool(mutation_rate, pheno_var_ls)
+            write_in_logger_info += meta_obj.meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool()
             #meta_obj.meta_local_germinate_from_offspring_and_immigrant_pool()
             #meta_obj.meta_local_germinate_from_offspring_immigrant_and_dormancy_pool()
             ''' dormancy process (not running) '''

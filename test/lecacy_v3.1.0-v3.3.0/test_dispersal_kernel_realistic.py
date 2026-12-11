@@ -20,8 +20,8 @@ MetaIBM dispersal-kernel regression tests (realistic occupancy version)
 - 这是一个“较重”的测试文件，因为会构建 24 个 habitat、总共 240,000 个 microsites，
   并向其中填充 80%（192,000 个）真实 individual 对象。
 - 测试重点是 dispersal kernel 相关模块是否正确，而不是速度基准。
-- 为了控制内存，individual 对象使用最简 phenotype_set / genotype_set 结构，
-  但它们仍然是真实的 MetaIBM individual 实例。
+- NemoBackend：individual 由 Nemo indfactory 生成（每个表型轴 1 个位点，Ve = 0，表型精确等于设定值），
+  它们仍然是真实的 MetaIBM individual 实例。
 """
 
 import sys
@@ -37,14 +37,15 @@ import matplotlib.pyplot as plt
 # Make project root importable when this file is run from MetaIBM/test/
 # -----------------------------------------------------------------------------
 HERE = Path(__file__).resolve().parent
-PROJECT_ROOT = HERE.parent
+PROJECT_ROOT = HERE.parents[1]          # test/lecacy_v3.1.0-v3.3.0 -> test -> the project root
 OUTPUT_DIR = HERE / 'outputs'
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from metaibm.individual import individual
+import bootstrap_metaibm as _bootstrap  # the project root and test/ on sys.path
+import legacy_nemo as L                 # NemoBackend: individuals come from a Nemo indfactory (v3: individual(traits_num=...))
 from metaibm.patch import patch
 from metaibm.metacommunity import metacommunity
 
@@ -148,14 +149,7 @@ class TestDispersalKernelRealistic(unittest.TestCase):
                         gender = 'female' if (counter % 2 == 0) else 'male'
                         phenotype_value = 0.0 if (counter % 2 == 0) else 1.0
 
-                        indi = individual(
-                            species_id=species_id,
-                            traits_num=traits_num,
-                            pheno_names_ls=pheno_names_ls,
-                            gender=gender,
-                            genotype_set={'phenotype': [np.array([0], dtype=int), np.array([0], dtype=int)]},
-                            phenotype_set={'phenotype': phenotype_value},
-                        )
+                        indi = L.make_legacy_individual(species_id, pheno_names_ls, gender, [phenotype_value], home_habitat=h_obj.global_index)
                         h_obj.add_individual(indi, row, col)
                         counter += 1
 

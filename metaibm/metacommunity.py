@@ -11,17 +11,20 @@ import pandas as pd
 import seaborn as sns
 
 from .patch import patch
+from .metacommunity_ntrl import metacommunity_ntrl
+from .metacommunity_global_habitat_network import metacommunity_global_habitat_network
 
-
-class metacommunity():
+class metacommunity(metacommunity_ntrl, metacommunity_global_habitat_network):
     def __init__(self, metacommunity_name):
-        self.set = {}                                       # self.data_set={} # to be improved
+        self.set: dict[str, patch] = {}                     # {patch_name: patch}
         self.patch_num = 0
         #self.meta_map = nx.Graph()
         self.metacommunity_name = metacommunity_name
-        self.patch_id_ls = []                               # patch_id_ls is currently assumed to be aligned with patch.index. (in order) 0, 1, 2, ...., N
-        self.patch_id_2_index_dir = {}                      # Maps patch_id -> patch.index.
+        self.patch_id_ls: list[str] = []                    # for patch_idx to patch_id: a list of patch_name in orders of idx 0, 1, ..., N-1 
+        self.patch_id_2_index_dir: dict[str, int] = {}      # {patch_name: patch.index}
         self.pairwise_patch_distance_matrix = np.matrix([]) # Full-connected Network: Matrix row/column i is defined by patch.index == i, not by insertion order alone.
+
+        self._init_global_habitat_network_fields()          # metacommunity_global_habitat_network MIXIN class state: global_habitat_id_ls, global_habitat_id_2_index_dir, global_habitat_distance_matrix
 
     def get_data(self):
         output = {}
@@ -53,9 +56,7 @@ class metacommunity():
         self.patch_id_2_index_dir[patch_name] = patch_object.index       # add patch in order of their patch.index, 0, 1, 2, ...., N
         self.update_disp_current_matrix()                                # If a patch with a larger index is added too early, this can raise IndexError.
         
-        self.global_habitat_id_idx_registry(patch_object)                # global_habitat index in a ls, index for habitat-network matrix
-        self.update_global_habitat_distance_matrix()                     # calculate global habitats distance matrix
-        #self.incremental_update_global_habitat_distance_matrix()
+        self.global_habitat_network_registry(patch_object)               # MIXIN class metacommunity_global_habitat_network: register attributes
 
     def reshape_habitat_data_in_patch(self, df, hab_num_x_axis_in_patch, hab_num_y_axis_in_patch, hab_y_len, hab_x_len, mask_loc=None):
         ''' reshape habitat_data in the a coorderation order for plotting'''
@@ -188,9 +189,10 @@ class metacommunity():
         plt.clf()
         return 0
     
-    def meta_initialize(self, traits_num, pheno_names_ls, pheno_var_ls, geno_len_ls, reproduce_mode, species_2_phenotype_ls):
+    def meta_initialize(self, indfactories, species_2_phenotype_ls, reproduce_mode='sexual'):
+        ''' NemoBackend: indfactories = {species_id: indfactory} '''
         for patch_id, patch_object in self.set.items():
-            patch_object.patch_initialize(traits_num, pheno_names_ls, pheno_var_ls, geno_len_ls, reproduce_mode, species_2_phenotype_ls)
+            patch_object.patch_initialize(indfactories, species_2_phenotype_ls, reproduce_mode)   # NemoBackend Methods: indfactory.make_founder()
         log_info = '%s initialization done! \n'%(self.metacommunity_name)
         #print(log_info)
         return log_info
@@ -295,9 +297,10 @@ class metacommunity():
 
 # ********************************* dead selection in metacommunity ***********************************************
     def meta_dead_selection(self, base_dead_rate, fitness_wid, method):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_dead_selection(base_dead_rate, fitness_wid, method)
+            counter += patch_object.patch_dead_selection(base_dead_rate, fitness_wid, method)      # NemoBackend Methods: indfactory.recycle()
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
         log_info = '[Dead selection] in %s: there are %d individuals dead in selection; there are %d individuals in the %s; there are %d empty sites in the %s \n'%(self.metacommunity_name, counter, indi_num, self.metacommunity_name, empty_sites_num, self.metacommunity_name)
@@ -305,10 +308,11 @@ class metacommunity():
         return log_info
     
 #************************** for mainland only and do not contain dormant bank **************************************#
-    def meta_mainland_asexual_birth_mutate_germinate(self, asexual_birth_rate, mutation_rate, pheno_var_ls):
+    def meta_mainland_asexual_birth_mutate_germinate(self, asexual_birth_rate):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_asexual_birth_germinate(asexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_asexual_birth_germinate(asexual_birth_rate)
         
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
@@ -316,10 +320,11 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def meta_mainland_sexual_birth_mutate_germinate(self, sexual_birth_rate, mutation_rate, pheno_var_ls):
+    def meta_mainland_sexual_birth_mutate_germinate(self, sexual_birth_rate):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_sexual_birth_germinate(sexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_sexual_birth_germinate(sexual_birth_rate)
             
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
@@ -327,38 +332,32 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def meta_mainland_mixed_birth_mutate_germinate(self, asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls):
+    def meta_mainland_mixed_birth_mutate_germinate(self, asexual_birth_rate, sexual_birth_rate):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_mixed_birth_germinate(asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_mixed_birth_germinate(asexual_birth_rate, sexual_birth_rate)
         
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
         log_info = '[Birth process] in %s: there are %d individuals germinating from local habitat; there are %d individuals in the %s; there are %d empty sites in the %s \n'%(self.metacommunity_name, counter, indi_num, self.metacommunity_name, empty_sites_num, self.metacommunity_name)
         #print(log_info)
-        return log_info    
+        return log_info
 #*******************************************************************************************************************#  
 #****************************************colonize_via_propagules_rains from mainland ********************************#  
-    def meta_colonize_from_propagules_rains(self, mainland_obj, propagules_rain_num, is_remove=False):
-        mainland_occupied_sites_ls = mainland_obj.meta_get_occupied_location_ls()
-        random.shuffle(mainland_occupied_sites_ls)
-        
-        int_propagules_rain_num, dem_propagules_rain_num = int(propagules_rain_num), propagules_rain_num - int(propagules_rain_num)
-        if dem_propagules_rain_num >= np.random.uniform(0,1,1)[0]:
-            int_propagules_rain_num += 1
-            propagules_rain_num = int_propagules_rain_num
-        else:
-            propagules_rain_num = int_propagules_rain_num
-        
-        propagules_rain_pos_ls = random.sample(mainland_occupied_sites_ls, propagules_rain_num)
-        meta_empty_pos_ls = self.get_meta_empty_sites_ls()
+    def meta_colonize_from_propagules_rains(self, mainland_obj:'metacommunity', propagules_rain_num, is_remove=True):
+        ''' NemoBackend: propagules from random occupied mainland sites colonize random empty sites; is_remove = True (default): they leave the mainland / False: a copy colonizes, the original stays on the mainland '''
+        mainland_occupied_sites_ls = mainland_obj.meta_get_occupied_location_ls()                                                                          # returned type as [(patch_id, h_id, row_id, col_id), ... ]
+        propagules_rain_pos_ls = random.sample(mainland_occupied_sites_ls, int(propagules_rain_num + np.random.uniform(0,1,1)[0]))                         # sample + stochastic rounding by chances
+        meta_empty_pos_ls = self.get_meta_empty_sites_ls()                                                                                                 # returned type as [(patch_id, h_id, row_id, col_id), ... ]
         random.shuffle(meta_empty_pos_ls)
         counter = 0
         for propagules_rain_pos, meta_empty_pos in list(zip(propagules_rain_pos_ls, meta_empty_pos_ls)):
             propagules_patch_id, propagules_h_id, propagules_row_id, propagules_col_id =  propagules_rain_pos[0], propagules_rain_pos[1], propagules_rain_pos[2], propagules_rain_pos[3]
             patch_id, h_id, len_id, wid_id = meta_empty_pos[0], meta_empty_pos[1], meta_empty_pos[2], meta_empty_pos[3]
             indi_object = mainland_obj.set[propagules_patch_id].set[propagules_h_id].set['microsite_individuals'][propagules_row_id][propagules_col_id]
-            if is_remove: mainland_obj.set[propagules_patch_id].set[propagules_h_id].del_individual(len_id=propagules_row_id, wid_id=propagules_col_id)
+            if is_remove: mainland_obj.set[propagules_patch_id].set[propagules_h_id].del_individual(len_id=propagules_row_id, wid_id=propagules_col_id)    # just left; no Nemo's individual recycle()
+            else: indi_object = indi_object.make_copy()                                                                                                       # NemoBackend Method: individual.make_copy(), the original stays on the mainland
             self.set[patch_id].set[h_id].add_individual(indi_object = indi_object, len_id=len_id, wid_id=wid_id)
             #self.set[patch_id].set[h_id].immigrant_pool.append(indi_object)
             counter += 1
@@ -366,36 +365,29 @@ class metacommunity():
         empty_sites_num = self.show_meta_empty_sites_num()
         log_info = '[Colonization process]: there are %d individuals colonizing the metacommunity from mainland; there are %d individuals in the metacommunity; there are %d empty sites in the metacommunity \n'%(counter, indi_num, empty_sites_num)
         #print(log_info)
-        return log_info            
+        return log_info
         
-    def pairwise_sexual_colonization_from_prpagules_rains(self, mainland_obj, propagules_rain_num, is_remove=False):
-        mainland_pairwise_occupied_sites_ls = mainland_obj.get_meta_pairwise_occupied_sites_ls()
-        random.shuffle(mainland_pairwise_occupied_sites_ls)
-
-        pairwise_propgules_num = propagules_rain_num/2
-        int_pairwise_propgules_num, dem_pairwise_propgules_num = int(pairwise_propgules_num), pairwise_propgules_num-int(pairwise_propgules_num)
-        if dem_pairwise_propgules_num >= np.random.uniform(0,1,1)[0]:
-            int_pairwise_propgules_num += 1
-            pairwise_propgules_num = int_pairwise_propgules_num
-        else:
-            pairwise_propgules_num = int_pairwise_propgules_num
-        
-        propagules_rain_pairwise_pos_ls = random.sample(mainland_pairwise_occupied_sites_ls, pairwise_propgules_num)
-        meta_pairwise_empty_sites_ls = self.get_meta_pairwise_empty_sites_ls()
+    def pairwise_sexual_colonization_from_prpagules_rains(self, mainland_obj:'metacommunity', propagules_rain_num, is_remove=True):
+        ''' NemoBackend: pairs (female, male) of mainland propagules colonize pairs of empty sites in one habitat; is_remove = True (default): they leave the mainland / False: copies colonize, the originals stay on the mainland '''
+        mainland_pairwise_occupied_sites_ls = mainland_obj.get_meta_pairwise_occupied_sites_ls()                                                                                       # returned type as [((patch_id, h_id, row_id, col_id), (patch_id, h_id, row_id, col_id)), ... ] -- (female_pos, male_pos)
+        propagules_rain_pairwise_pos_ls = random.sample(mainland_pairwise_occupied_sites_ls, int(propagules_rain_num/2 + np.random.uniform(0,1,1)[0]))                                 # sample + stochastic rounding: the fractional pair colonizes by chance
+        meta_pairwise_empty_sites_ls = self.get_meta_pairwise_empty_sites_ls()                                                                                                         # returned type as [((patch_id, h_id, row_id, col_id), (patch_id, h_id, row_id, col_id)), ... ] -- two empty sites in one habitat
         random.shuffle(meta_pairwise_empty_sites_ls)
         counter = 0
         for (female_obj_pos, male_obj_pos), (empty_site_1_pos, empty_site_2_pos) in list(zip(propagules_rain_pairwise_pos_ls, meta_pairwise_empty_sites_ls)):
             
             female_propagules_patch_id, female_propagules_h_id, female_propagules_row_id, female_propagules_col_id =  female_obj_pos[0], female_obj_pos[1], female_obj_pos[2], female_obj_pos[3]
             female_obj = mainland_obj.set[female_propagules_patch_id].set[female_propagules_h_id].set['microsite_individuals'][female_propagules_row_id][female_propagules_col_id]
-            if is_remove: mainland_obj.set[female_propagules_patch_id].set[female_propagules_h_id].del_individual(len_id=female_propagules_row_id, wid_id=female_propagules_col_id)
+            if is_remove: mainland_obj.set[female_propagules_patch_id].set[female_propagules_h_id].del_individual(len_id=female_propagules_row_id, wid_id=female_propagules_col_id)    # just left; no Nemo's individual recycle()
+            else: female_obj = female_obj.make_copy()                                                                                                                                         # NemoBackend Method: individual.make_copy(), the original stays on the mainland
             site_1_patch_id, site_1_h_id, site_1_len_id, site_1_wid_id = empty_site_1_pos[0], empty_site_1_pos[1], empty_site_1_pos[2], empty_site_1_pos[3]
             self.set[site_1_patch_id].set[site_1_h_id].add_individual(indi_object = female_obj, len_id=site_1_len_id, wid_id=site_1_wid_id)
             #self.set[site_1_patch_id].set[site_1_h_id].immigrant_pool.append(female_obj)
             
             male_propagules_patch_id, male_propagules_h_id, male_propagules_row_id, male_propagules_col_id =  male_obj_pos[0], male_obj_pos[1], male_obj_pos[2], male_obj_pos[3]
             male_obj = mainland_obj.set[male_propagules_patch_id].set[male_propagules_h_id].set['microsite_individuals'][male_propagules_row_id][male_propagules_col_id]
-            if is_remove: mainland_obj.set[male_propagules_patch_id].set[male_propagules_h_id].del_individual(len_id=male_propagules_row_id, wid_id=male_propagules_col_id)
+            if is_remove: mainland_obj.set[male_propagules_patch_id].set[male_propagules_h_id].del_individual(len_id=male_propagules_row_id, wid_id=male_propagules_col_id)            # just left; no Nemo's individual recycle()
+            else: male_obj = male_obj.make_copy()                                                                                                                                             # NemoBackend Method: individual.make_copy(), the original stays on the mainland
             site_2_patch_id, site_2_h_id, site_2_len_id, site_2_wid_id = empty_site_2_pos[0], empty_site_2_pos[1], empty_site_2_pos[2], empty_site_2_pos[3]
             self.set[site_2_patch_id].set[site_2_h_id].add_individual(indi_object = male_obj, len_id=site_2_len_id, wid_id=site_2_wid_id)
             #self.set[site_2_patch_id].set[site_2_h_id].immigrant_pool.append(male_obj)
@@ -407,28 +399,31 @@ class metacommunity():
         #print(log_info)
         return log_info
 #******************** all hab in all patch in metacommunity, reproduce_mutate_process_into_offspring_pool ****************************************************#       
-    def meta_asex_reproduce_mutate_into_offspring_pool(self, asexual_birth_rate, mutation_rate, pheno_var_ls):
+    def meta_asex_reproduce_mutate_into_offspring_pool(self, asexual_birth_rate):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_asex_reproduce_mutate_into_offspring_pool(asexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_asex_reproduce_mutate_into_offspring_pool(asexual_birth_rate)
             
         log_info = '%s: there are %d individuals born into the offspring_pool; there are %d individuals in the offspring_pool \n'%(self.metacommunity_name, counter, self.meta_offspring_pool_individual_num())
         #print(log_info)
         return log_info
         
-    def meta_sex_reproduce_mutate_into_offspring_pool(self, sexual_birth_rate, mutation_rate, pheno_var_ls):  
+    def meta_sex_reproduce_mutate_into_offspring_pool(self, sexual_birth_rate):  
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_sex_reproduce_mutate_into_offspring_pool(sexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_sex_reproduce_mutate_into_offspring_pool(sexual_birth_rate)
         
         log_info = '%s: there are %d individuals born into the offspring_pool; there are %d individuals in the offspring_pool \n'%(self.metacommunity_name, counter, self.meta_offspring_pool_individual_num())
         #print(log_info)
         return log_info
             
-    def meta_mix_reproduce_mutate_into_offspring_pool(self, asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls):       
+    def meta_mix_reproduce_mutate_into_offspring_pool(self, asexual_birth_rate, sexual_birth_rate):
+        ''' NemoBackend '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_mix_reproduce_mutate_into_offspring_pool(asexual_birth_rate, sexual_birth_rate, mutation_rate, pheno_var_ls)
+            counter += patch_object.patch_mix_reproduce_mutate_into_offspring_pool(asexual_birth_rate, sexual_birth_rate)
         
         log_info = '[Reproduction into offspring_pool] in %s: there are %d individuals born into the offspring_pool; there are %d individuals in the offspring_pool \n'%(self.metacommunity_name, counter, self.meta_offspring_pool_individual_num())
         #print(log_info)
@@ -465,20 +460,14 @@ class metacommunity():
         return log_info
     
 # ****************************** disperal among patches process *************************************************************************
-    def matrix_around(self, matrix):   
-        ''' 元素的小数部分，按照概率四舍五入 '''
-        for i in range(matrix.shape[0]):
-            for j in range(matrix.shape[1]):
-                if np.isnan(matrix[i, j]) == False:
-                    integer = int(matrix[i,j])
-                    demacial = matrix[i,j] - integer
-                    if np.random.uniform(0,1,1)[0] <= demacial:
-                        integer += 1
-                    else:
-                        pass
-                else:
-                    integer = 0
-                matrix[i, j] = integer
+    def matrix_around(self, matrix):
+        ''' Stochastic Rounding: fractional parts as changes (per-row: systematic sampling & sum kept); NaN -> 0 '''
+        a = np.where(np.isnan(matrix), 0.0, np.asarray(matrix, dtype=float))
+        base = np.floor(a); frac = a - base
+        c  = np.round(np.cumsum(frac, axis=1), 9)
+        c0 = np.hstack([np.zeros((a.shape[0], 1)), c[:, :-1]])
+        u  = 1.0 - np.random.uniform(0, 1, (a.shape[0], 1))
+        matrix[:, :] = base + np.floor(c - u + 1) - np.floor(c0 - u + 1)
         return matrix
 
     def dispersal_kernel_strength(self, d_ij, method='uniform', **kwargs):
@@ -587,18 +576,19 @@ class metacommunity():
         emigrants_matrix = self.get_emigrants_matrix(total_disp_among_rate, method=method, **kwargs)
         return self.matrix_around(np.minimum(emigrants_matrix, immigrants_matrix))
 
-    def dispersal_among_patches_from_offspring_pool_and_dormancy_pool(self, total_disp_among_rate, method='uniform', is_remove=False, **kwargs):
-        ''' dispersal from patch_i to patch_j (directly into the microsites) '''
+    def dispersal_among_patches_from_offspring_pool_and_dormancy_pool(self, total_disp_among_rate, method='uniform', is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None, **kwargs):
+        ''' NemoBackend: dispersal from patch_i to patch_j (directly into the microsites); is_remove = True (default): migrants leave their source pool / False: copies disperse, the originals stay '''
         if self.patch_num < 2:
-            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse among patches \n'
+            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse among patches \n'%(self.metacommunity_name)
             #print(log_info)
             return log_info
         dispersal_among_num_matrix = self.get_dispersal_among_num_matrix(total_disp_among_rate, method=method, **kwargs)
+        if use_disp_trait: disp_matrix = dispersal_among_num_matrix if is_rescale else self.get_disp_among_rate_matrix(total_disp_among_rate, method=method, **kwargs)   # disp-trait sampling: E (scheme 2) or M (schemes 3/4)
         counter = 0
         for j in range(self.patch_num):
             patch_j_id = self.patch_id_ls[j]
             patch_j_object = self.set[patch_j_id]
-            patch_j_empty_site_ls = patch_j_object.get_patch_empty_sites_ls()
+            patch_j_empty_site_ls = patch_j_object.get_patch_empty_sites_ls()          # returned type as [(h_id, row_id, col_id), ... ]
             migrants_to_j_indi_object_ls = []
             
             for i in range(self.patch_num):
@@ -608,27 +598,33 @@ class metacommunity():
                     continue
                 else:
                     migrants_i_j_num = int(dispersal_among_num_matrix[i, j])
-                    if is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num, pool_name=('offspring_pool', 'dormancy_pool'))
-                    else: migrants_to_j_indi_object_ls += random.sample(patch_i_object.get_patch_offspring_and_dormancy_pool(), migrants_i_j_num)
+                    if use_disp_trait: migrants_to_j_indi_object_ls += patch_i_object.patch_sample_emigrants(disp_matrix[i, j], ('offspring_pool', 'dormancy_pool'), sex_specific, is_rescale, disp_cost, is_remove)   # disp-trait sampling
+                    elif is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num, pool_name=('offspring_pool', 'dormancy_pool'))
+                    else: migrants_to_j_indi_object_ls += [indi_object.make_copy() for indi_object in random.sample(patch_i_object.get_patch_offspring_and_dormancy_pool(), migrants_i_j_num)]   # NemoBackend Method: individual.make_copy(), the originals stay in their source pools
                     
             random.shuffle(patch_j_empty_site_ls)
             random.shuffle(migrants_to_j_indi_object_ls)
             for (h_id, len_id, wid_id), migrants_object in list(zip(patch_j_empty_site_ls, migrants_to_j_indi_object_ls)):
                 self.set[patch_j_id].set[h_id].add_individual(indi_object = migrants_object, len_id=len_id, wid_id=wid_id)
                 counter += 1
+                migrants_to_j_indi_object_ls.remove(migrants_object)
+
+            for migrants_object in migrants_to_j_indi_object_ls:                      # no empty site left: already out of its source pool (is_remove=False: a copy, the original stays in its source pool), dies
+                migrants_object.recycle()                                             # NemoBackend Methods: recycling individuals
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
         log_info = 'there are %d individuals disperse among patches; there are %d individuals in the metacommunity; there are %d empty sites in the metacommunity \n'%(counter, indi_num, empty_sites_num)
         #print(log_info)
         return log_info
     
-    def dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(self, total_disp_among_rate, method='uniform', is_remove=False, **kwargs):
-        ''' exchange between offspring pools among patches into immigrant pool'''
+    def dispersal_aomng_patches_from_offspring_pool_to_immigrant_pool(self, total_disp_among_rate, method='uniform', is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None, **kwargs):
+        ''' NemoBackend: exchange between offspring pools among patches into immigrant pool; is_remove = True (default): migrants leave their source pool / False: copies disperse, the originals stay '''
         if self.patch_num < 2:
-            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_pool among patches \n'
+            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_pool among patches \n'%(self.metacommunity_name)
             #print(log_info)
             return log_info
         offspring_dispersal_matrix = self.matrix_around(self.get_offspring_pool_num_matrix()*self.get_disp_among_rate_matrix(total_disp_among_rate, method=method, **kwargs))
+        if use_disp_trait: disp_matrix = offspring_dispersal_matrix if is_rescale else self.get_disp_among_rate_matrix(total_disp_among_rate, method=method, **kwargs)   # disp-trait sampling: E (scheme 2) or M (schemes 3/4)
         counter = 0
         for j in range(self.patch_num):
             patch_j_id = self.patch_id_ls[j]
@@ -642,8 +638,9 @@ class metacommunity():
                     continue
                 else:
                     migrants_i_j_num = int(offspring_dispersal_matrix[i, j])
-                    if is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num)
-                    else: migrants_to_j_indi_object_ls += random.sample(patch_i_object.get_patch_offspring_pool(), migrants_i_j_num)
+                    if use_disp_trait: migrants_to_j_indi_object_ls += patch_i_object.patch_sample_emigrants(disp_matrix[i, j], ('offspring_pool', ), sex_specific, is_rescale, disp_cost, is_remove)   # disp-trait sampling
+                    elif is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num)
+                    else: migrants_to_j_indi_object_ls += [indi_object.make_copy() for indi_object in random.sample(patch_i_object.get_patch_offspring_pool(), migrants_i_j_num)]   # NemoBackend Method: individual.make_copy(), the originals stay in their source pools
                     
             random.shuffle(migrants_to_j_indi_object_ls)
             patch_j_object.migrants_to_patch_into_habs_immigrant_pool(migrants_to_j_indi_object_ls)
@@ -652,10 +649,10 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def dispersal_aomng_patches_from_offspring_marker_pool_to_immigrant_marker_pool(self, total_disp_among_rate, method='uniform', is_remove=False, **kwargs):
+    def dispersal_aomng_patches_from_offspring_marker_pool_to_immigrant_marker_pool(self, total_disp_among_rate, method='uniform', is_remove=True, **kwargs):
         ''' exchange between offspring marker pools among patches into immigrant marker pool '''
         if self.patch_num < 2:
-            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_marker_pool among patches \n'
+            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_marker_pool among patches \n'%(self.metacommunity_name)
             #print(log_info)
             return log_info
         
@@ -683,13 +680,14 @@ class metacommunity():
         #print(log_info)
         return log_info
 
-    def dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(self, total_disp_among_rate, method='uniform', is_remove=False, **kwargs):
-        ''' exchange between offspring pools and dormancy among patches into immigrant pool'''
+    def dispersal_among_patches_from_offsrping_pool_and_dormancy_pool_to_immigrant_pool(self, total_disp_among_rate, method='uniform', is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None, **kwargs):
+        ''' NemoBackend: exchange between offspring pools and dormancy among patches into immigrant pool; is_remove = True (default): migrants leave their source pool / False: copies disperse, the originals stay '''
         if self.patch_num < 2:
-            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_pool among patches \n'
+            log_info = '[Dispersal among patches] in %s: patch_num < 2, there are 0 individuals disperse into habs_immigrant_pool among patches \n'%(self.metacommunity_name)
             #print(log_info)
             return log_info
         offspring_dormancy_dispersal_matrix = self.matrix_around(self.get_emigrants_matrix(total_disp_among_rate, method=method, **kwargs))
+        if use_disp_trait: disp_matrix = offspring_dormancy_dispersal_matrix if is_rescale else self.get_disp_among_rate_matrix(total_disp_among_rate, method=method, **kwargs)   # disp-trait sampling: E (scheme 2) or M (schemes 3/4)
         counter = 0
         for j in range(self.patch_num):
             patch_j_id = self.patch_id_ls[j]
@@ -703,8 +701,9 @@ class metacommunity():
                     continue
                 else:
                     migrants_i_j_num = int(offspring_dormancy_dispersal_matrix[i, j])
-                    if is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num, pool_name=('offspring_pool', 'dormancy_pool'))
-                    else: migrants_to_j_indi_object_ls += random.sample(patch_i_object.get_patch_offspring_and_dormancy_pool(), migrants_i_j_num)
+                    if use_disp_trait: migrants_to_j_indi_object_ls += patch_i_object.patch_sample_emigrants(disp_matrix[i, j], ('offspring_pool', 'dormancy_pool'), sex_specific, is_rescale, disp_cost, is_remove)   # disp-trait sampling
+                    elif is_remove: migrants_to_j_indi_object_ls += patch_i_object.sample_offspring_without_replacement(migrants_i_j_num, pool_name=('offspring_pool', 'dormancy_pool'))
+                    else: migrants_to_j_indi_object_ls += [indi_object.make_copy() for indi_object in random.sample(patch_i_object.get_patch_offspring_and_dormancy_pool(), migrants_i_j_num)]   # NemoBackend Method: individual.make_copy(), the originals stay in their source pools
                     
             random.shuffle(migrants_to_j_indi_object_ls)
             patch_j_object.migrants_to_patch_into_habs_immigrant_pool(migrants_to_j_indi_object_ls)
@@ -714,7 +713,7 @@ class metacommunity():
         return log_info
 
 #******************************************* dispersal within patch process ************************************************
-    def meta_dispersal_within_patch_from_offspring_marker_to_immigrant_marker_pool(self, disp_within_rate, is_remove=False):
+    def meta_dispersal_within_patch_from_offspring_marker_to_immigrant_marker_pool(self, disp_within_rate, is_remove=True):
         ''' random dispersal within patch, offspring marker is the denotion of an dispering offspring to be born '''
         counter = 0
         for patch_id, patch_object in self.set.items():
@@ -723,29 +722,29 @@ class metacommunity():
         #print(log_info)
         return log_info
 
-    def meta_dispersal_within_patch_from_offspring_to_immigrant_pool(self, disp_within_rate, is_remove=False):
-        ''' random dispersal within patch '''
+    def meta_dispersal_within_patch_from_offspring_to_immigrant_pool(self, disp_within_rate, is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None):
+        ''' NemoBackend: random dispersal within patch '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_dispersal_within_from_offspring_pool_to_immigrant_pool(disp_within_rate, is_remove)
+            counter += patch_object.patch_dispersal_within_from_offspring_pool_to_immigrant_pool(disp_within_rate, is_remove, use_disp_trait, sex_specific, is_rescale, disp_cost)
         log_info = '[Dispersal within process] %s: there are %d individuals disperse into habs_immigrant_pool within patches; there are %d individuals in the immigrant pools in the metacommunity \n'%(self.metacommunity_name, counter, self.meta_immigrant_pool_individual_num())
         #print(log_info)
         return log_info
     
-    def meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(self, disp_within_rate, is_remove=False):
-        ''' random dispersal within patch '''
+    def meta_dispersal_within_patch_from_offspring_and_dormancy_to_immigrant_pool(self, disp_within_rate, is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None):
+        ''' NemoBackend: random dispersal within patch '''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_dispersal_within_from_offspring_pool_and_dormancy_pool_to_immigrant_pool(disp_within_rate, is_remove)
+            counter += patch_object.patch_dispersal_within_from_offspring_pool_and_dormancy_pool_to_immigrant_pool(disp_within_rate, is_remove, use_disp_trait, sex_specific, is_rescale, disp_cost)
         log_info = '[Dispersal within process] %s: there are %d individuals disperse into habs_immigrant_pool within patches; there are %d individuals in the immigrant pools in the metacommunity \n'%(self.metacommunity_name, counter, self.meta_immigrant_pool_individual_num())
         #print(log_info)
-        return log_info        
+        return log_info
 
-    def meta_dispersal_within_patch_from_offspring_and_dormancy_pool(self, disp_within_rate, is_remove=False):
-        ''' random dispersal within patch to empty sites directly'''
+    def meta_dispersal_within_patch_from_offspring_and_dormancy_pool(self, disp_within_rate, is_remove=True, use_disp_trait=False, sex_specific=False, is_rescale=True, disp_cost=None):
+        ''' NemoBackend: random dispersal within patch to empty sites directly'''
         counter = 0
         for patch_id, patch_object in self.set.items():
-            counter += patch_object.patch_dipersal_within_from_offspring_and_dormancy_pool(disp_within_rate, is_remove)
+            counter += patch_object.patch_dipersal_within_from_offspring_and_dormancy_pool(disp_within_rate, is_remove, use_disp_trait, sex_specific, is_rescale, disp_cost)
             
         indi_num = self.get_meta_individual_num()
         empty_sites_num = self.show_meta_empty_sites_num()
@@ -753,8 +752,8 @@ class metacommunity():
         #print(log_info)
         return log_info
 #************************************************ local germination *******************************************************************
-    def meta_local_germinate_from_offspring_and_dormancy_pool(self, is_remove=False):
-        ''' germination individual randomly chosen from local habitst offspring pool + dormancy_pool '''
+    def meta_local_germinate_from_offspring_and_dormancy_pool(self, is_remove=True):
+        ''' NemoBackend: germination individual randomly chosen from local habitst offspring pool + dormancy_pool '''
         counter = 0
         for patch_id, patch_object in self.set.items():
             counter += patch_object.patch_local_germinate_from_offspring_and_dormancy_pool(is_remove)
@@ -764,8 +763,8 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def meta_local_germinate_from_offspring_and_immigrant_pool(self, is_remove=False):
-        ''' germination individual randomly chosen from local habitst offspring pool + immigrant_pool '''
+    def meta_local_germinate_from_offspring_and_immigrant_pool(self, is_remove=True):
+        ''' NemoBackend: germination individual randomly chosen from local habitst offspring pool + immigrant_pool '''
         counter = 0
         for patch_id, patch_object in self.set.items():
             counter += patch_object.patch_local_germinate_from_offspring_and_immigrant_pool(is_remove)
@@ -775,8 +774,8 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(self, is_remove=False):
-        ''' germination individual randomly chosen from local habitst offspring pool + immigrant_pool + dormancy_pool '''
+    def meta_local_germinate_from_offspring_immigrant_and_dormancy_pool(self, is_remove=True):
+        ''' NemoBackend: germination individual randomly chosen from local habitst offspring pool + immigrant_pool + dormancy_pool '''
         counter = 0
         for patch_id, patch_object in self.set.items():
             counter += patch_object.patch_local_germinate_from_offspring_immigrant_and_dormancy_pool(is_remove)
@@ -786,8 +785,8 @@ class metacommunity():
         #print(log_info)
         return log_info
     
-    def meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool(self, mutation_rate, pheno_var_ls, is_remove=False):
-        ''' germination individual marker randomly chosen from local habitst offspring pool + immigrant_pool and then birth process according to the marker information '''
+    def meta_local_germinate_and_birth_from_offspring_marker_and_immigrant_marker_pool(self, is_remove=True):
+        ''' NemoBackend: germination individual marker randomly chosen from local habitst offspring pool + immigrant_pool and then birth process according to the marker information '''
         counter = 0
         for patch_id, patch_object in self.set.items():
             for h_id, h_object in patch_object.set.items():
@@ -804,13 +803,13 @@ class metacommunity():
                     birth_h_object = self.set[birth_patch_id].set[birth_h_id]  # birth place h_object
                     
                     if reproduce_mode == 'asexual':
-                        indi_object = birth_h_object.hab_asex_reproduce_mutate_with_num(mutation_rate, pheno_var_ls, num=1)[0]
+                        indi_object = birth_h_object.hab_asex_reproduce_mutate_with_num(num=1)[0]                # NemoBackend Methods: indfactory.make_clone()
                     elif reproduce_mode == 'sexual':
-                        indi_object = birth_h_object.hab_sex_reproduce_mutate_with_num(mutation_rate, pheno_var_ls, num=1)[0]
+                        indi_object = birth_h_object.hab_sex_reproduce_mutate_with_num(num=1)[0]                 # NemoBackend Methods: indfactory.make_offspring()
                     elif reproduce_mode == 'mix_asexual':
-                        indi_object = birth_h_object.hab_mix_asex_reproduce_mutate_with_num(mutation_rate, pheno_var_ls, num=1)[0]
+                        indi_object = birth_h_object.hab_mix_asex_reproduce_mutate_with_num(num=1)[0]            # NemoBackend Methods: indfactory.make_clone()
                     elif reproduce_mode == 'mix_sexual':
-                        indi_object = birth_h_object.hab_mix_sex_reproduce_mutate_with_num(mutation_rate, pheno_var_ls, num=1)[0]
+                        indi_object = birth_h_object.hab_mix_sex_reproduce_mutate_with_num(num=1)[0]             # NemoBackend Methods: indfactory.make_offspring()
                     
                     h_object.add_individual(indi_object=indi_object, len_id=row_id, wid_id=col_id)
                     if is_remove: getattr(h_object, pool_label).remove(indi_marker)
@@ -823,6 +822,7 @@ class metacommunity():
         
 #************************************************* dormancy process in the metacommunity *********************************************************************
     def meta_dormancy_process_from_offspring_pool_to_dormancy_pool(self):
+        ''' NemoBackend '''
         survival_counter = 0
         eliminate_counter = 0
         new_dormancy_counter = 0
@@ -841,6 +841,7 @@ class metacommunity():
         return log_info_1 + log_info_2
     
     def meta_dormancy_process_from_offspring_pool_and_immigrant_pool(self):
+        ''' NemoBackend '''
         survival_counter = 0
         eliminate_counter = 0
         new_dormancy_counter = 0
@@ -857,18 +858,58 @@ class metacommunity():
         #print(log_info_1)
         #print(log_info_2)
         return log_info_1 + log_info_2
-    
-# ******************** clearing up offspring_and_immigrant_pool when dormancy pool do not run *******************************************************************#
-    def meta_clear_up_offspring_and_immigrant_pool(self):
+
+# ******************** clearing up microsites, offspring pool, immigrant pool, dormancy pool and marker pools ***************************************************#
+    def meta_clear_up_microsite_individuals(self):
+        ''' NemoBackend '''
+        counter = 0
         for patch_id, patch_object in self.set.items():
-            patch_object.patch_clear_up_offspring_and_immigrant_pool()
+            counter += patch_object.patch_clear_up_microsite_individuals()   # NemoBackend Methods: recycling individuals
+        return counter
+
+    def meta_clear_up_offspring_pool(self):
+        ''' NemoBackend '''
+        counter = 0
+        for patch_id, patch_object in self.set.items():
+            counter += patch_object.patch_clear_up_offspring_pool()          # NemoBackend Methods: recycling individuals
+        return counter
+
+    def meta_clear_up_immigrant_pool(self):
+        ''' NemoBackend '''
+        counter = 0
+        for patch_id, patch_object in self.set.items():
+            counter += patch_object.patch_clear_up_immigrant_pool()          # NemoBackend Methods: recycling individuals
+        return counter
+
+    def meta_clear_up_dormancy_pool(self):
+        ''' NemoBackend '''
+        counter = 0
+        for patch_id, patch_object in self.set.items():
+            counter += patch_object.patch_clear_up_dormancy_pool()           # NemoBackend Methods: recycling individuals
+        return counter
+
+    def meta_clear_up_offspring_marker_pool(self):
+        counter = 0
+        for patch_id, patch_object in self.set.items():
+            counter += patch_object.patch_clear_up_offspring_marker_pool()
+        return counter
+
+    def meta_clear_up_immigrant_marker_pool(self):
+        counter = 0
+        for patch_id, patch_object in self.set.items():
+            counter += patch_object.patch_clear_up_immigrant_marker_pool()
+        return counter
+
+    def meta_clear_up_offspring_and_immigrant_pool(self):
+        ''' NemoBackend '''
+        return self.meta_clear_up_offspring_pool() + self.meta_clear_up_immigrant_pool()   # NemoBackend Methods: recycling individuals
     
     def meta_clear_up_offspring_marker_and_immigrant_marker_pool(self):
-        for patch_id, patch_object in self.set.items():
-            patch_object.patch_clear_up_offspring_marker_and_immigrant_marker_pool()
+        return self.meta_clear_up_offspring_marker_pool() + self.meta_clear_up_immigrant_marker_pool()
     
 #************************************************** disturbance process in the metacommunity **************************************************************************
     def meta_disturbance_process_in_patches(self, patch_dist_rate):
+        ''' NemoBackend '''
         patch_dist_occur_ls = []
         for patch_id, patch_object in self.set.items():
             if np.random.uniform(0,1,1)[0] < patch_dist_rate:
@@ -881,6 +922,7 @@ class metacommunity():
         return log_info
  
     def meta_disturbance_process_in_habitat(self, hab_dist_rate):
+        ''' NemoBackend '''
         habitat_dist_occur_ls = []
         for patch_id, patch_object in self.set.items():
             for h_id, h_object in patch_object.set.items():
@@ -950,8 +992,3 @@ class metacommunity():
         elif mode=='a': 
             df_species_distribution.to_csv(file_name, mode=mode, compression='gzip', header=False)
         return df_species_distribution
-
-
-#******************************* install extension module
-from extension.global_habitat_network import install_global_habitat_network_methods
-install_global_habitat_network_methods(metacommunity)
